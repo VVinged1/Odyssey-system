@@ -47,4 +47,12 @@ test('Loose magazine moves with rounds; built-in weapon maps its ammo',()=>{
   c.odyssey.weapons.ranged.push({id:'sg',name:'Shotgun',accuracy:0,damage:6,acceptsMagazines:false,acceptedMagazineIds:[],capacity:4,ammoIds:['s'],loaded:3,loadedAmmoId:'s',magazineId:''});
   transferEntry(c,d,'weapon-ranged','sg');const w=d.odyssey.weapons.ranged[0];assert.equal(w.loaded,3);assert.equal(w.loadedAmmoId,d.odyssey.ammunition[0].id);assert.deepEqual(w.ammoIds,[w.loadedAmmoId]);
 });
+test('Implant keeps its abilities, bonuses and flags; equipped copy is refused',()=>{
+  const a=make(),b=make();const implant={id:'imp',name:'Cyber arm',kind:'implant',quantity:1,slots:['Arm'],criticalMax:3,playerRemovable:true,bonuses:{attributes:{Strength:2}},abilities:[{id:'ab1',name:'Punch',level:2,description:'Hits hard',kind:'attack',damage:7,accuracy:1,skill:'Melee'},{id:'ab2',name:'Boost',level:1,description:'',kind:'bonus',bonuses:{attributes:{Agility:1}}}]};
+  a.odyssey.inventory=normalizeInventory({items:[{...implant,equippedPart:'Arm'}]});assert.throws(()=>transferEntry(a,b,'item','imp'),/Unequip/);
+  a.odyssey.inventory.items[0].equippedPart='';transferEntry(a,b,'item','imp');
+  const got=b.odyssey.inventory.items[0];assert.equal(a.odyssey.inventory.items.length,0);
+  assert.deepEqual(got.abilities.map(x=>[x.name,x.kind,x.damage,x.skill]),[['Punch','attack',7,'Melee'],['Boost','bonus',0,'']]);
+  assert.equal(got.bonuses.attributes.Strength,2);assert.equal(got.playerRemovable,true);assert.equal(got.equippedPart,'');
+});
 console.log(n+' transfer cases passed.');

@@ -1133,39 +1133,6 @@ function mergeInventoryStacks(items, preferredId = "", skillLabels = {}) {
   return result;
 }
 
-// ui/descriptions.js
-var escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-var descriptionButton = (title, text2) => '<button type="button" class="cp-info" data-description-title="' + escape(title) + '" data-description-text="' + escape(text2 || "No description yet.") + '" aria-label="Description: ' + escape(title) + '" title="Show description">i</button>';
-function installDescriptions() {
-  document.addEventListener("click", (event) => {
-    const node = event.target.closest?.("[data-description-title]");
-    if (!node) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const dialog = document.createElement("dialog");
-    dialog.className = "od-dialog od-description-dialog";
-    const title = document.createElement("h2"), body = document.createElement("p"), close = document.createElement("button");
-    title.textContent = node.dataset.descriptionTitle;
-    body.textContent = node.dataset.descriptionText || "No description yet.";
-    close.textContent = "Close";
-    close.type = "button";
-    close.setAttribute("aria-label", "Close description");
-    close.dataset.descriptionClose = "";
-    const finish = () => {
-      dialog.close();
-      dialog.remove();
-    };
-    close.onclick = finish;
-    dialog.addEventListener("cancel", (event2) => {
-      event2.preventDefault();
-      finish();
-    });
-    dialog.append(title, body, close);
-    document.body.append(dialog);
-    dialog.showModal();
-  });
-}
-
 // inventory.js
 var LIMIT = 2e3;
 var int = (v, max = 999999) => Math.min(max, Math.max(0, Math.floor(Number(v) || 0)));
@@ -1480,6 +1447,137 @@ function saveInventoryEntry(tracker, origin, values, id) {
   reconcileEquipment(tracker);
 }
 
+// transfer.js
+var TRANSFERABLE_TYPES = ["item", "ammo", "magazine", "weapon-melee", "weapon-ranged"];
+var sameAmmo = (a, b) => a.name === b.name && a.damage === b.damage && a.penetration === b.penetration && (a.description || "") === (b.description || "");
+function ammoFor(from, to, ammoId) {
+  const source = from.ammunition.find((a) => a.id === ammoId);
+  if (!source) return "";
+  let found = to.ammunition.find((a) => sameAmmo(a, source));
+  if (!found) {
+    if (to.ammunition.length >= 200) throw new Error("Receiver has too many ammo types.");
+    found = { ...structuredClone(source), id: newId(), quantity: 0 };
+    to.ammunition.push(found);
+  }
+  return found.id;
+}
+var uniqueName = (taken, name) => {
+  if (!taken.has(name)) return name;
+  for (let n2 = 2; ; n2++) {
+    const next = `${name} (${n2})`;
+    if (!taken.has(next)) return next;
+  }
+};
+function dropMagazineRefs(o, id) {
+  const removed = o.inventory.magazines.find((m) => m.id === id);
+  const replacement = removed && o.inventory.magazines.find((m) => m.id !== id && m.name === removed.name && m.capacity === removed.capacity);
+  o.inventory.magazines = o.inventory.magazines.filter((m) => m.id !== id);
+  for (const w of o.weapons.ranged) if (Array.isArray(w.acceptedMagazineIds)) w.acceptedMagazineIds = [...new Set(w.acceptedMagazineIds.flatMap((m) => m === id ? replacement ? [replacement.id] : [] : [m]))];
+}
+var takeMagazine = (from, to, mag) => {
+  const copy = { ...structuredClone(mag), id: newId(), loadedAmmoId: mag.loaded ? ammoFor(from, to, mag.loadedAmmoId) : "" };
+  if (!copy.loadedAmmoId) copy.loaded = 0;
+  return copy;
+};
+function transferEntry(source, target, type, id, quantity = 1) {
+  if (!source || !target || source === target) throw new Error("Choose a different character.");
+  if (!TRANSFERABLE_TYPES.includes(type)) throw new Error("This entry cannot be transferred.");
+  const from = source.odyssey, to = target.odyssey;
+  if (from.vehicle?.enabled || to.vehicle?.enabled) throw new Error("Vehicles cannot give or receive items.");
+  quantity = Number(quantity);
+  if (!Number.isInteger(quantity) || quantity < 1) throw new Error("Quantity must be a whole number of at least 1.");
+  if (type === "item") {
+    const item = from.inventory.items.find((i) => i.id === id);
+    if (!item) throw new Error("Item no longer exists.");
+    if (item.equippedPart) throw new Error("Unequip the item before giving it away.");
+    if (quantity > item.quantity) throw new Error("Not enough units to give.");
+    if (to.inventory.items.length >= 1e3) throw new Error("Receiver inventory is full.");
+    const newItemId = newId();
+    to.inventory.items.push({ ...structuredClone(item), id: newItemId, quantity, equippedPart: "", previousArmor: 0, legacyEquipment: false });
+    item.quantity -= quantity;
+    if (!item.quantity) from.inventory.items = from.inventory.items.filter((i) => i !== item);
+    to.inventory = normalizeInventory(to.inventory, to.weapons.ranged, newItemId, to.skillLabels);
+    return { name: item.name, quantity };
+  }
+  if (type === "ammo") {
+    const ammo = from.ammunition.find((a) => a.id === id);
+    if (!ammo) throw new Error("Ammunition no longer exists.");
+    if (quantity > ammo.quantity) throw new Error("Not enough rounds in reserve.");
+    const receiverId = ammoFor(from, to, id), receiver = to.ammunition.find((a) => a.id === receiverId);
+    if (receiver.quantity + quantity > 999999) throw new Error("Receiver ammo reserve is full.");
+    receiver.quantity += quantity;
+    ammo.quantity -= quantity;
+    return { name: ammo.name, quantity };
+  }
+  if (type === "magazine") {
+    const mag = from.inventory.magazines.find((m) => m.id === id);
+    if (!mag) throw new Error("Magazine no longer exists.");
+    if (from.weapons.ranged.some((w) => w.magazineId === id)) throw new Error("Detach the magazine from its weapon first.");
+    if (to.inventory.magazines.length >= 1e3) throw new Error("Receiver magazine limit reached.");
+    to.inventory.magazines.push(takeMagazine(from, to, mag));
+    dropMagazineRefs(from, id);
+    return { name: mag.name, quantity: 1 };
+  }
+  const kind = type.slice(7), index = from.weapons[kind].findIndex((w, i) => (w.id || String(i)) === id);
+  if (index < 0) throw new Error("Weapon no longer exists.");
+  if (to.weapons[kind].length >= 20) throw new Error("Receiver weapon limit is 20 per type.");
+  const weapon = from.weapons[kind][index], copy = structuredClone(weapon);
+  copy.id = newId();
+  copy.name = uniqueName(new Set([...to.weapons.melee, ...to.weapons.ranged].map((w) => w.name)), weapon.name);
+  if (kind === "ranged") {
+    const mag = weapon.acceptsMagazines === false ? null : from.inventory.magazines.find((m) => m.id === weapon.magazineId);
+    if (mag && to.inventory.magazines.length >= 1e3) throw new Error("Receiver magazine limit reached.");
+    copy.ammoIds = [...new Set((weapon.ammoIds || []).map((a) => ammoFor(from, to, a)).filter(Boolean))];
+    copy.loadedAmmoId = weapon.loaded && weapon.loadedAmmoId ? ammoFor(from, to, weapon.loadedAmmoId) : "";
+    if (!copy.loadedAmmoId && weapon.acceptsMagazines === false) copy.loaded = 0;
+    if (weapon.acceptsMagazines !== false) {
+      const carried = mag ? takeMagazine(from, to, mag) : null;
+      if (carried) to.inventory.magazines.push(carried);
+      Object.assign(copy, { magazineId: carried?.id || "", loaded: carried?.loaded || 0, loadedAmmoId: carried?.loadedAmmoId || "" });
+      if (Array.isArray(weapon.acceptedMagazineIds)) copy.acceptedMagazineIds = carried ? [carried.id] : [];
+      if (carried?.loadedAmmoId && Array.isArray(weapon.acceptedMagazineIds)) copy.ammoIds = [carried.loadedAmmoId];
+    }
+    if (mag) dropMagazineRefs(from, mag.id);
+  }
+  to.weapons[kind].push(copy);
+  from.weapons[kind].splice(index, 1);
+  to.inventory = normalizeInventory(to.inventory, to.weapons.ranged, "", to.skillLabels);
+  return { name: weapon.name, quantity: 1 };
+}
+
+// ui/descriptions.js
+var escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+var descriptionButton = (title, text2) => '<button type="button" class="cp-info" data-description-title="' + escape(title) + '" data-description-text="' + escape(text2 || "No description yet.") + '" aria-label="Description: ' + escape(title) + '" title="Show description">i</button>';
+function installDescriptions() {
+  document.addEventListener("click", (event) => {
+    const node = event.target.closest?.("[data-description-title]");
+    if (!node) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const dialog = document.createElement("dialog");
+    dialog.className = "od-dialog od-description-dialog";
+    const title = document.createElement("h2"), body = document.createElement("p"), close = document.createElement("button");
+    title.textContent = node.dataset.descriptionTitle;
+    body.textContent = node.dataset.descriptionText || "No description yet.";
+    close.textContent = "Close";
+    close.type = "button";
+    close.setAttribute("aria-label", "Close description");
+    close.dataset.descriptionClose = "";
+    const finish = () => {
+      dialog.close();
+      dialog.remove();
+    };
+    close.onclick = finish;
+    dialog.addEventListener("cancel", (event2) => {
+      event2.preventDefault();
+      finish();
+    });
+    dialog.append(title, body, close);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 // ui/characterView.js
 var esc2 = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 var bonusText = (b) => [...Object.entries(b?.attributes || {}), ...Object.entries(b?.skills || {}), ...RANGE_BANDS.filter(([key]) => b?.rangeReduction?.[key]).map(([key, label]) => [label.split(" \xB7 ")[0] + " relief", b.rangeReduction[key]])].map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(" \xB7 ");
@@ -1505,6 +1603,7 @@ function effectChips(o, gm) {
 function inventoryView(tracker, gm) {
   const o = tracker.odyssey, inv = o.inventory;
   const edit = (type, id) => gm ? `<button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Edit item">\u270E</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Remove item">\xD7</button>` : "";
+  const give = (type, id, label = "Give\u2026") => '<button type="button" class="secondary" data-od-action="transfer-entry" data-entry-type="' + type + '" data-id="' + esc2(id) + '">' + label + "</button>";
   const renderItem = (i) => {
     const equipment = ["armor", "shield", "implant"].includes(i.kind), broken = i.kind !== "implant" && i.criticalMax > 0 && i.criticalDamage >= i.criticalMax;
     const usable = ["consumable", "medical"].includes(i.kind), subtype = i.kind === "medical" ? "medkit" : i.subtype;
@@ -1518,15 +1617,15 @@ function inventoryView(tracker, gm) {
         controls = '<label>Slot <select data-equip-part="' + esc2(i.id) + '">' + options.map(([key, p]) => '<option value="' + esc2(key) + '">' + esc2(p.label || key) + "</option>").join("") + '</select></label><button type="button" data-od-action="equip" data-id="' + esc2(i.id) + '" ' + (!i.quantity || !options.length ? "disabled" : "") + ">Equip</button>";
       }
     } else if (usable) controls = '<button type="button" data-od-action="use-item" data-id="' + esc2(i.id) + '" ' + (!i.quantity || subtype === "grenade" ? "disabled" : "") + ">" + (subtype === "grenade" ? "Grenade \xB7 placeholder" : "Use\u2026") + "</button>";
-    return '<article class="cp-card"><div class="cp-row"><b>' + esc2(i.name) + '</b><span class="cp-pill">' + esc2(usable ? subtype : i.kind) + '</span><span class="cp-pill">\xD7' + i.quantity + "</span>" + (i.armor ? '<span class="cp-pill">Armor ' + i.armor + "</span>" : "") + (i.kind === "implant" && i.criticalMax ? '<span class="cp-pill">Body HP +' + i.criticalMax + "</span>" : i.criticalMax ? '<span class="cp-pill ' + (broken ? "bad" : "") + '">Durability ' + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + "</span>" : "") + (usable && i.useSkill ? '<span class="cp-pill">Use: ' + esc2(i.useSkill) + "</span>" : "") + descriptionButton(i.name, i.description) + edit("item", i.id) + "</div>" + (bonusText(i.bonuses) ? '<p class="cp-muted">' + esc2(bonusText(i.bonuses)) + "</p>" : "") + '<div class="cp-row">' + controls + "</div></article>";
+    return '<article class="cp-card"><div class="cp-row"><b>' + esc2(i.name) + '</b><span class="cp-pill">' + esc2(usable ? subtype : i.kind) + '</span><span class="cp-pill">\xD7' + i.quantity + "</span>" + (i.armor ? '<span class="cp-pill">Armor ' + i.armor + "</span>" : "") + (i.kind === "implant" && i.criticalMax ? '<span class="cp-pill">Body HP +' + i.criticalMax + "</span>" : i.criticalMax ? '<span class="cp-pill ' + (broken ? "bad" : "") + '">Durability ' + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + "</span>" : "") + (usable && i.useSkill ? '<span class="cp-pill">Use: ' + esc2(i.useSkill) + "</span>" : "") + descriptionButton(i.name, i.description) + edit("item", i.id) + "</div>" + (bonusText(i.bonuses) ? '<p class="cp-muted">' + esc2(bonusText(i.bonuses)) + "</p>" : "") + '<div class="cp-row">' + controls + (i.equippedPart || !i.quantity ? "" : give("item", i.id)) + "</div></article>";
   };
   const abilities = activeImplantAbilities(o).map(({ item, ability, key }) => '<article class="cp-card cp-row"><b>' + esc2(ability.name) + '</b><span class="cp-muted">' + esc2(item.name) + "</span>" + descriptionButton(ability.name, ability.description) + (ability.kind === "attack" ? '<span class="cp-pill">DMG ' + ability.damage + " \xB7 " + esc2(ability.skill) + '</span><button type="button" data-od-action="implant-attack" data-key="' + esc2(key) + '">Prepare attack</button>' : '<button type="button" data-od-action="activate-implant" data-id="' + esc2(item.id) + '" data-ability-id="' + esc2(ability.id) + '" ' + ((o.effects || []).some((e) => e.id === "implant-effect:" + item.id + ":" + ability.id) ? "disabled" : "") + ">Activate bonuses</button>") + "</article>").join("");
   const equippedItems = inv.items.filter((i) => i.equippedPart).map(renderItem).join("");
   const items = groupNamedItems(inv.items.filter((i) => !i.equippedPart)).map((rows2) => rows2.length === 1 ? renderItem(rows2[0]) : '<details class="cp-card od-named-group"><summary>' + esc2(rows2[0].name) + " \xB7 \xD7" + rows2.reduce((sum, i) => sum + i.quantity, 0) + " \xB7 " + rows2.length + " variants</summary>" + rows2.map(renderItem).join("") + "</details>").join("");
-  const ammo = o.ammunition.map((a) => `<article class="cp-card cp-row"><b>${esc2(a.name)}</b><span class="cp-pill">Ammo \xD7${a.quantity}</span><span class="cp-muted">DMG ${a.damage} \xB7 AP ${a.penetration}</span>${descriptionButton(a.name, a.description)}${edit("ammo", a.id)}</article>`).join("");
+  const ammo = o.ammunition.map((a) => `<article class="cp-card cp-row"><b>${esc2(a.name)}</b><span class="cp-pill">Ammo \xD7${a.quantity}</span><span class="cp-muted">DMG ${a.damage} \xB7 AP ${a.penetration}</span>${descriptionButton(a.name, a.description)}${a.quantity ? give("ammo", a.id) : ""}${edit("ammo", a.id)}</article>`).join("");
   const mags = inv.magazines.map((m) => {
     const w = o.weapons.ranged.find((w2) => w2.magazineId === m.id), a = o.ammunition.find((a2) => a2.id === m.loadedAmmoId);
-    return `<article class="cp-card"><div class="cp-row"><b>${esc2(m.name)}</b><span class="cp-pill">Magazine ${m.loaded}/${m.capacity}</span><span class="cp-muted">${esc2(a?.name || "Empty")}${w ? " \xB7 " + esc2(w.name) : ""}</span>${gm ? `<button type="button" class="secondary" data-od-action="set-mag-rounds" data-id="${esc2(m.id)}">GM \xB7 Set rounds\u2026</button>` : ""}${descriptionButton(m.name, m.description)}${edit("magazine", m.id)}</div>${gm && !w ? `<div class="cp-row"><select aria-label="Magazine ammunition" data-mag-ammo="${esc2(m.id)}">${o.ammunition.map((a2) => `<option value="${esc2(a2.id)}">${esc2(a2.name)} (${a2.quantity})</option>`).join("")}</select><button type="button" data-od-action="fill-mag" data-id="${esc2(m.id)}">Fill</button><button type="button" data-od-action="empty-mag" data-id="${esc2(m.id)}">Empty to reserve</button></div>` : ""}</article>`;
+    return `<article class="cp-card"><div class="cp-row"><b>${esc2(m.name)}</b><span class="cp-pill">Magazine ${m.loaded}/${m.capacity}</span><span class="cp-muted">${esc2(a?.name || "Empty")}${w ? " \xB7 " + esc2(w.name) : ""}</span>${gm ? `<button type="button" class="secondary" data-od-action="set-mag-rounds" data-id="${esc2(m.id)}">GM \xB7 Set rounds\u2026</button>` : ""}${descriptionButton(m.name, m.description)}${w ? "" : give("magazine", m.id)}${edit("magazine", m.id)}</div>${gm && !w ? `<div class="cp-row"><select aria-label="Magazine ammunition" data-mag-ammo="${esc2(m.id)}">${o.ammunition.map((a2) => `<option value="${esc2(a2.id)}">${esc2(a2.name)} (${a2.quantity})</option>`).join("")}</select><button type="button" data-od-action="fill-mag" data-id="${esc2(m.id)}">Fill</button><button type="button" data-od-action="empty-mag" data-id="${esc2(m.id)}">Empty to reserve</button></div>` : ""}</article>`;
   }).join("");
   const weapons = ["melee", "ranged"].flatMap((kind) => o.weapons[kind].map((w, index) => {
     let controls = "";
@@ -1536,7 +1635,7 @@ function inventoryView(tracker, gm) {
         controls = '<div class="cp-row"><label>Magazine<select data-weapon-mag="' + index + '"><option value="">Detached</option>' + compatible.map((m) => '<option value="' + esc2(m.id) + '" ' + (m.id === w.magazineId ? "selected" : "") + ">" + esc2(m.name) + " \xB7 " + m.loaded + "/" + m.capacity + "</option>").join("") + '</select></label><button type="button" data-od-action="mount-mag" data-index="' + index + '">Apply magazine</button></div>';
       } else controls = '<div class="cp-row"><label>Ammo<select data-reload-kind="' + index + '">' + o.ammunition.filter((a) => w.ammoIds.includes(a.id)).map((a) => '<option value="' + esc2(a.id) + '" ' + (a.id === w.loadedAmmoId ? "selected" : "") + ">" + esc2(a.name) + " (" + a.quantity + ")</option>").join("") + '</select></label><button type="button" data-od-action="reload-weapon" data-index="' + index + '">Reload built-in magazine</button></div>';
     }
-    return '<article class="cp-card"><div class="cp-row"><b>' + esc2(w.name) + '</b><span class="cp-pill">' + esc2(kind === "ranged" ? weaponCategoryLabel(w.weaponCategory) : kind) + '</span><span class="cp-muted">ACC ' + w.accuracy + (kind === "melee" ? " \xB7 DMG " + w.damage : " \xB7 " + (w.acceptsMagazines === false ? "Built-in " : "Magazine ") + w.loaded + "/" + w.capacity) + "</span>" + (Object.keys(w.rangeReduction || {}).length ? '<span class="cp-muted">' + esc2(bonusText({ rangeReduction: w.rangeReduction })) + "</span>" : "") + descriptionButton(w.name, w.description) + edit("weapon-" + kind, w.id || String(index)) + "</div>" + controls + "</article>";
+    return '<article class="cp-card"><div class="cp-row"><b>' + esc2(w.name) + '</b><span class="cp-pill">' + esc2(kind === "ranged" ? weaponCategoryLabel(w.weaponCategory) : kind) + '</span><span class="cp-muted">ACC ' + w.accuracy + (kind === "melee" ? " \xB7 DMG " + w.damage : " \xB7 " + (w.acceptsMagazines === false ? "Built-in " : "Magazine ") + w.loaded + "/" + w.capacity) + "</span>" + (Object.keys(w.rangeReduction || {}).length ? '<span class="cp-muted">' + esc2(bonusText({ rangeReduction: w.rangeReduction })) + "</span>" : "") + descriptionButton(w.name, w.description) + give("weapon-" + kind, w.id || String(index)) + edit("weapon-" + kind, w.id || String(index)) + "</div>" + controls + "</article>";
   }));
   const group = (label, html) => html ? `<div class="cp-section-title">${label}</div><div class="cp-list">${html}</div>` : "";
   return `<div class="cp-screen">${gm ? '<div class="cp-row"><button type="button" data-od-action="add-item">+ Item</button><button type="button" data-od-action="open-item-pool">Campaign item pool</button></div>' : ""}${group("Implant abilities", abilities)}${group("Equipped", equippedItems)}${group("Items", items)}${group("Weapons", weapons.join(""))}${group("Ammunition", ammo)}${group("Magazines", mags)}${!equippedItems && !items && !ammo && !mags && !weapons.length ? '<p class="cp-muted">Inventory is empty.</p>' : ""}</div>`;
@@ -1558,7 +1657,7 @@ var TYPES = /* @__PURE__ */ new Set(["item", "ammo", "magazine", "weapon-melee",
 var stable2 = (value) => Array.isArray(value) ? value.map(stable2) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, stable2(value[key])])) : value;
 var blueprintText = (blueprint) => JSON.stringify(stable2(blueprint));
 var ammoDefinition = (a) => ({ name: a.name, damage: a.damage, penetration: a.penetration });
-var sameAmmo = (a, b) => a.name === b.name && a.damage === b.damage && a.penetration === b.penetration;
+var sameAmmo2 = (a, b) => a.name === b.name && a.damage === b.damage && a.penetration === b.penetration;
 var sameMagazine = (a, b) => a.name === b.name && a.capacity === b.capacity;
 function uniqueDefinitions(rows2, project) {
   return [...new Map(rows2.map((row) => {
@@ -1652,7 +1751,7 @@ function copyBlueprint(tracker, raw, quantity = 1, id = newId()) {
   const blueprint = validateBlueprint(raw), o = tracker.odyssey, values = structuredClone(blueprint.values), ammoIds = /* @__PURE__ */ new Map(), magazineIds = /* @__PURE__ */ new Map();
   if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999999) throw new Error("Invalid item quantity.");
   for (const [index, definition] of blueprint.dependencies.ammunition.entries()) {
-    let ammo = o.ammunition.find((a) => sameAmmo(a, definition));
+    let ammo = o.ammunition.find((a) => sameAmmo2(a, definition));
     if (!ammo) {
       if (o.ammunition.length >= 200) throw new Error("Ammunition type limit reached.");
       ammo = { ...definition, id: id + "-ammo-" + index, quantity: 0 };
@@ -1697,7 +1796,7 @@ function copyBlueprint(tracker, raw, quantity = 1, id = newId()) {
     values.bonuses.skills = skills;
   }
   if (blueprint.type === "ammo") {
-    const existing = o.ammunition.find((a) => sameAmmo(a, values));
+    const existing = o.ammunition.find((a) => sameAmmo2(a, values));
     if (existing) {
       if (existing.quantity + quantity > 999999) throw new Error("Ammo reserve is full.");
       existing.quantity += quantity;
@@ -6454,6 +6553,20 @@ function installCharacterTools(host) {
       const result = await host.useItem(tokenId, id, target.id, item.subtype === "repairkit" ? value.gear || "" : value.part || "", attribute);
       status(result.summary, result.success ? "success" : "error");
       return;
+    } else if (action === "transfer-entry") {
+      const type = node.dataset.entryType, entry = findInventoryEntry(host.tracker(token), type, id);
+      if (!entry) throw new Error("Item no longer exists.");
+      const max = type === "ammo" || type === "item" ? Number(entry.quantity) || 0 : 1;
+      if (max < 1) throw new Error("Nothing to give.");
+      const targets = host.getTokens().filter((t) => t.id !== tokenId && (getRole() === "GM" || t.visible !== false) && !host.tracker(t).odyssey.vehicle?.enabled);
+      if (!targets.length) throw new Error("There is no other character to give this to.");
+      const fields = [{ name: "target", label: "Give to", value: "", required: true, options: [["", "Choose character"], ...targets.map((t) => [t.id, t.name || t.id])] }];
+      if (max > 1) fields.push({ name: "quantity", label: "Quantity (1\u2013" + max + ")", type: "number", min: 1, max, value: 1, required: true });
+      const value = await formDialog("Give " + entry.name, fields, { submitLabel: "Give", message: type === "weapon-ranged" ? "A mounted magazine goes with the weapon." : "" });
+      if (!value) return;
+      const result = await host.transferEntry(tokenId, value.target, type, id, max > 1 ? Number(value.quantity) : 1);
+      status(result.summary, "success");
+      return;
     } else if (action === "reload-weapon") {
       const index = Number(node.dataset.index), ammoId = readSelect(panel, "data-reload-kind", index);
       await mutate(tokenId, (t) => reloadMagazine(t.odyssey, index, ammoId), true);
@@ -10827,6 +10940,29 @@ async function setVehicleState(vehicleId, enabled, pilotId = "") {
   await syncState();
   scheduleRender();
 }
+async function transferCharacterEntry(sourceId, targetId, type, entryId, quantity = 1) {
+  let result, names;
+  await queueTrackerWrite(sourceId, () => lib_default.scene.items.updateItems([sourceId, targetId], (items) => {
+    const source = items.find((t) => t.id === sourceId), target = items.find((t) => t.id === targetId);
+    if (!source || !target || source === target || !canUseToken(source)) throw new Error("Character is unavailable.");
+    if (playerRole !== "GM" && target.visible === false) throw new Error("Target is unavailable.");
+    const sourceData = getTrackerData(source), targetData = getTrackerData(target);
+    result = transferEntry(sourceData, targetData, type, entryId, quantity);
+    names = [getCharacterName(source), getCharacterName(target)];
+    source.metadata[META_KEY] = sanitizeTrackerData(sourceData);
+    target.metadata[META_KEY] = sanitizeTrackerData(targetData);
+  }));
+  await syncState();
+  await Promise.all([sourceId, targetId].map(ensureOverlayForToken));
+  scheduleRender();
+  const summary = names[0] + " gives " + result.name + (result.quantity > 1 ? " \xD7" + result.quantity : "") + " to " + names[1];
+  try {
+    await pushDebugEntry("Item transfer", summary, "info");
+  } catch (error) {
+    console.warn("[Odyssey] Transfer was saved; public log failed", error);
+  }
+  return { summary };
+}
 async function useCharacterItem(sourceId, itemId, targetId, partName, attribute = "") {
   const effectId = crypto.randomUUID();
   let result, actorName;
@@ -11541,6 +11677,7 @@ lib_default.onReady(async () => {
         scheduleRender();
       },
       useItem: useCharacterItem,
+      transferEntry: transferCharacterEntry,
       getToken: (id) => getCharacterById(id ?? activeTokenId),
       getRole: () => playerRole,
       canControl: canUseToken,

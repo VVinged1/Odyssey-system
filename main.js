@@ -6,6 +6,7 @@ import {rangeAdjustment,rangeAdjustmentLabel} from './rangeRules.js';
 import {createTargetDistance} from './targetDistance.js';
 import {arrangeCombatPanels} from './ui/combatLayout.js';
 import {installCompactButtons} from './ui/compactButtons.js';
+import {transferEntry} from './transfer.js';
 import {ARMOR_TRAINING,partWounds,adjustPartWound,useItemOnTracker,absorbEquipmentCritical,setCombinedPartHp,setCombinedPartMax,reconcileEquipment} from './characterRules.js';
 import { compactHud } from "./ui/compactHud.js";
 import { attributeCards, skillCards, effectChips } from "./ui/characterView.js";
@@ -4735,6 +4736,22 @@ async function setVehicleState(vehicleId,enabled,pilotId=''){
  }));await syncState();scheduleRender();
 }
 
+async function transferCharacterEntry(sourceId,targetId,type,entryId,quantity=1) {
+  let result,names;
+  await queueTrackerWrite(sourceId,()=>OBR.scene.items.updateItems([sourceId,targetId],items=>{
+    const source=items.find(t=>t.id===sourceId),target=items.find(t=>t.id===targetId);
+    if(!source||!target||source===target||!canUseToken(source))throw new Error('Character is unavailable.');
+    if(playerRole!=='GM'&&target.visible===false)throw new Error('Target is unavailable.');
+    const sourceData=getTrackerData(source),targetData=getTrackerData(target);
+    result=transferEntry(sourceData,targetData,type,entryId,quantity);names=[getCharacterName(source),getCharacterName(target)];
+    source.metadata[META_KEY]=sanitizeTrackerData(sourceData);target.metadata[META_KEY]=sanitizeTrackerData(targetData);
+  }));
+  await syncState();await Promise.all([sourceId,targetId].map(ensureOverlayForToken));scheduleRender();
+  const summary=names[0]+' gives '+result.name+(result.quantity>1?' ×'+result.quantity:'')+' to '+names[1];
+  try{await pushDebugEntry('Item transfer',summary,'info');}catch(error){console.warn('[Odyssey] Transfer was saved; public log failed',error);}
+  return {summary};
+}
+
 async function useCharacterItem(sourceId,itemId,targetId,partName,attribute='') {
   const effectId=crypto.randomUUID();let result,actorName;
   await queueTrackerWrite(sourceId,()=>OBR.scene.items.updateItems([...new Set([sourceId,targetId])],items=>{
@@ -5469,7 +5486,7 @@ OBR.onReady(async () => {
       defaultHeight: 860,
     });
     characterTools = installCharacterTools({OBR, sanitize:sanitizeTrackerData, tracker:getTrackerData,
-      getPoolTokens:async()=>(await OBR.scene.items.getItems()).filter(isCharacterToken),getTokens:()=>characterListCache,getEffective:getOdysseyData,activateAbility:async(tokenId,itemId,abilityId)=>{await updateTrackerData(tokenId,current=>{const next=structuredClone(current);activateImplantAbility(next,itemId,abilityId);return next;});await syncState();scheduleRender();}, setVehicle:setVehicleState, selectImplantAttack:(tokenId,key)=>{const token=getCharacterById(tokenId),weapon=getWeaponByName(token,key);syncAttackWeaponInputs(tokenId,key,weapon.damage,weapon.accuracy);const skill=resolveAbilitySkill(getOdysseyData(token),weapon.boundSkill);if(skill)saveAttackDraftValue(tokenId,'skill',skill);scheduleRender();}, useItem:useCharacterItem, getToken:id => getCharacterById(id ?? activeTokenId), getRole:() => playerRole,
+      getPoolTokens:async()=>(await OBR.scene.items.getItems()).filter(isCharacterToken),getTokens:()=>characterListCache,getEffective:getOdysseyData,activateAbility:async(tokenId,itemId,abilityId)=>{await updateTrackerData(tokenId,current=>{const next=structuredClone(current);activateImplantAbility(next,itemId,abilityId);return next;});await syncState();scheduleRender();}, setVehicle:setVehicleState, selectImplantAttack:(tokenId,key)=>{const token=getCharacterById(tokenId),weapon=getWeaponByName(token,key);syncAttackWeaponInputs(tokenId,key,weapon.damage,weapon.accuracy);const skill=resolveAbilitySkill(getOdysseyData(token),weapon.boundSkill);if(skill)saveAttackDraftValue(tokenId,'skill',skill);scheduleRender();}, useItem:useCharacterItem, transferEntry:transferCharacterEntry, getToken:id => getCharacterById(id ?? activeTokenId), getRole:() => playerRole,
       canControl:canUseToken, update:updateTrackerData, refreshOverlay:ensureOverlayForToken,
       render:scheduleRender, status:setStatus, download:downloadTextFile,
       resetDraft:id => { pendingFieldDrafts.clear(id);attackFormDrafts.delete(id); for (const [key,timer] of inputAutosaveTimers) { if (key.startsWith(id+"|")) {clearTimeout(timer);inputAutosaveTimers.delete(key);} } },

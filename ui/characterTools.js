@@ -159,6 +159,16 @@ export function installCharacterTools(host) {
       }
       const result=await host.useItem(tokenId,id,target.id,item.subtype==='repairkit'?value.gear||'':value.part||'',attribute);
       status(result.summary,result.success?'success':'error');return;
+    } else if(action==='transfer-entry') {
+      const type=node.dataset.entryType,entry=findInventoryEntry(host.tracker(token),type,id);if(!entry)throw new Error('Item no longer exists.');
+      const max=type==='ammo'||type==='item'?Number(entry.quantity)||0:1;if(max<1)throw new Error('Nothing to give.');
+      const targets=host.getTokens().filter(t=>t.id!==tokenId&&(getRole()==='GM'||t.visible!==false)&&!host.tracker(t).odyssey.vehicle?.enabled);
+      if(!targets.length)throw new Error('There is no other character to give this to.');
+      const fields=[{name:'target',label:'Give to',value:'',required:true,options:[['','Choose character'],...targets.map(t=>[t.id,t.name||t.id])]}];
+      if(max>1)fields.push({name:'quantity',label:'Quantity (1–'+max+')',type:'number',min:1,max,value:1,required:true});
+      const value=await formDialog('Give '+entry.name,fields,{submitLabel:'Give',message:type==='weapon-ranged'?'A mounted magazine goes with the weapon.':''});if(!value)return;
+      const result=await host.transferEntry(tokenId,value.target,type,id,max>1?Number(value.quantity):1);
+      status(result.summary,'success');return;
     } else if(action==='reload-weapon') {
       const index=Number(node.dataset.index),ammoId=readSelect(panel,'data-reload-kind',index);await mutate(tokenId,t=>reloadMagazine(t.odyssey,index,ammoId),true);
     } else if(action==='delete-item') {

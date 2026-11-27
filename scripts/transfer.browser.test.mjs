@@ -32,5 +32,24 @@ try{
  await give('item','kit','enemy',3);
  await page.waitForFunction(()=>window.odysseyTest.data('enemy').odyssey.inventory.items.some(i=>i.name==='Bandage'&&i.quantity===7));
  hero=await inv('hero');assert.equal(hero.items.find(i=>i.name==='Bandage').quantity,1);
- assert.deepEqual(errors,[]);console.log('Browser transfer passed: weapon, implant with ability, partial stack.');
+
+ // Drag and drop: grip -> recipient chip. A single unit moves immediately, no dialog.
+ const drag=async(type,id,chipText)=>{await page.locator('[data-give-drag="'+type+'"][data-id="'+id+'"]').waitFor({state:'visible'});await page.evaluate(()=>document.querySelectorAll('details').forEach(d=>d.open=true));
+  await page.waitForFunction(()=>![...document.querySelectorAll('button[data-od-action]')].some(b=>b.disabled));// a previous action may still be finishing
+  let grip;for(let i=0;i<40&&!grip;i++){grip=await page.locator('[data-give-drag="'+type+'"][data-id="'+id+'"]').boundingBox();if(!grip)await page.waitForTimeout(100);}
+  assert.ok(grip,'drag handle must be visible');assert.equal(await page.locator('.od-give-chip').count(),0,'drop targets exist only while dragging');
+  await page.mouse.move(grip.x+grip.width/2,grip.y+grip.height/2);await page.mouse.down();await page.mouse.move(grip.x+30,grip.y+30,{steps:4});
+  const chip=await page.locator('.od-give-chip',{hasText:chipText}).boundingBox();assert.ok(chip,'drop targets appear when dragging starts');
+  await page.mouse.move(chip.x+chip.width/2,chip.y+chip.height/2,{steps:6});await page.waitForFunction(()=>document.querySelectorAll('.od-give-chip.is-over').length===1);await page.mouse.up();assert.equal(await page.locator('.od-give-chip').count(),0);};
+ await drag('item','kit','Training Target');
+ await page.waitForFunction(()=>window.odysseyTest.data('enemy').odyssey.inventory.items.some(i=>i.name==='Bandage'&&i.quantity===8));
+ hero=await inv('hero');assert.ok(!hero.items.some(i=>i.name==='Bandage'));assert.equal(await page.locator('dialog[open]').count(),0);
+ // Dropping outside any chip changes nothing; Escape cancels mid-drag.
+ const writes=await page.evaluate(()=>window.odysseyTest.state.writes);
+ const g=await page.locator('[data-give-drag="weapon-melee"]').first().boundingBox();await page.mouse.move(g.x+8,g.y+8);await page.mouse.down();await page.mouse.move(g.x+200,g.y+200,{steps:5});await page.mouse.up();
+ await page.mouse.move(g.x+8,g.y+8);await page.mouse.down();await page.mouse.move(g.x+60,g.y+60,{steps:3});await page.keyboard.press('Escape');await page.mouse.up();
+ assert.equal(await page.evaluate(()=>window.odysseyTest.state.writes),writes);assert.equal(await page.locator('.od-drag-ghost').count(),0);
+ // The Give button remembers the last recipient.
+ await page.locator('[data-od-action="transfer-entry"]').first().click();assert.equal(await page.locator('dialog [name="target"]').inputValue(),'enemy');await page.locator('dialog [data-cancel]').click();
+ assert.deepEqual(errors,[]);console.log('Browser transfer passed: weapon, implant with ability, partial stack, drag and drop, cancel, remembered recipient.');
 }catch(error){console.error(error);process.exitCode=1;}finally{await browser.close();server.close();}

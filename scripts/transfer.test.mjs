@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {transferEntry} from '../transfer.js';
+import {transferEntry,orderRecipients} from '../transfer.js';
 import {normalizeInventory} from '../inventory.js';
 const make=()=>({odyssey:{vehicle:undefined,skillLabels:{},ammunition:[],weapons:{melee:[],ranged:[]},inventory:normalizeInventory({items:[],magazines:[]})}});
 const pistolSetup=()=>{
@@ -54,5 +54,10 @@ test('Implant keeps its abilities, bonuses and flags; equipped copy is refused',
   const got=b.odyssey.inventory.items[0];assert.equal(a.odyssey.inventory.items.length,0);
   assert.deepEqual(got.abilities.map(x=>[x.name,x.kind,x.damage,x.skill]),[['Punch','attack',7,'Melee'],['Boost','bonus',0,'']]);
   assert.equal(got.bonuses.attributes.Strength,2);assert.equal(got.playerRemovable,true);assert.equal(got.equippedPart,'');
+});
+test('Recipients are ordered nearest first and stay stable for equal distances',()=>{
+  const at=(id,x,y)=>({id,position:{x,y}}),me=at('me',0,0);
+  assert.deepEqual(orderRecipients(me,[at('far',500,0),at('near',50,50),at('tie1',100,0),at('tie2',0,100)]).map(t=>t.id),['near','tie1','tie2','far']);
+  assert.deepEqual(orderRecipients(me,[]),[]);assert.deepEqual(orderRecipients(me,[{id:'nopos'},at('a',10,0)]).map(t=>t.id),['nopos','a']);
 });
 console.log(n+' transfer cases passed.');

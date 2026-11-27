@@ -5,6 +5,7 @@ import {captureBlueprint,blueprintText,blueprintId,validateBlueprint,poolEntries
 import {showItemPool} from './itemPoolView.js';
 import {itemEditor,skillEditor} from './itemEditor.js';
 import {ARMOR_TRAINING,ATTRIBUTES,effectiveOdyssey} from '../characterRules.js';
+import {orderRecipients} from '../transfer.js';
 import {findInventoryEntry,saveInventoryEntry,deleteInventoryEntry} from '../inventory.js';
 import {reloadMagazine} from '../ammunition.js';
 import { buildText, buildSceneUpload } from '@owlbear-rodeo/sdk';
@@ -79,6 +80,58 @@ export function installCharacterTools(host) {
     await refreshOverlay(id);render();
   };
   const readSelect=(root,attribute,value)=>Array.from(root.querySelectorAll(`[${attribute}]`)).find(e=>e.getAttribute(attribute)===String(value))?.value || '';
+  // Everyone this character may give to, nearest first. Empty when the panel is read-only.
+  const recipientsFor=source=>{
+    if(!source||!canControl(source)||host.tracker(source).odyssey.vehicle?.enabled)return [];
+    return orderRecipients(source,host.getTokens().filter(t=>t.id!==source.id&&(getRole()==='GM'||t.visible!==false)&&!host.tracker(t).odyssey.vehicle?.enabled));
+  };
+  let lastRecipient='';
+  // Shared by the Give button (asks who) and by dropping on a character (already known).
+  async function giveFlow(tokenId,type,id,targetId='') {
+    const token=check(tokenId),entry=findInventoryEntry(host.tracker(token),type,id);if(!entry)throw new Error('Item no longer exists.');
+    const max=type==='ammo'||type==='item'?Number(entry.quantity)||0:1;if(max<1)throw new Error('Nothing to give.');
+    const list=recipientsFor(token);if(!list.length)throw new Error('There is no other character to give this to.');
+    let target=targetId,quantity=1;
+    if(!target||max>1) {
+      const fields=[];
+      if(!target)fields.push({name:'target',label:'Give to',value:list.some(t=>t.id===lastRecipient)?lastRecipient:'',required:true,options:[['','Choose character'],...list.map(t=>[t.id,t.name||t.id])]});
+      if(max>1)fields.push({name:'quantity',label:'Quantity (1–'+max+')',type:'number',min:1,max,value:1,required:true});
+      const to=target&&list.find(t=>t.id===target);
+      const value=await formDialog('Give '+entry.name+(to?' → '+(to.name||to.id):''),fields,{submitLabel:'Give',message:type==='weapon-ranged'?'A mounted magazine goes with the weapon.':''});if(!value)return;
+      target=target||value.target;if(max>1)quantity=Number(value.quantity);
+    }
+    if(!list.some(t=>t.id===target))throw new Error('Choose a character.');
+    const result=await host.transferEntry(tokenId,target,type,id,quantity);lastRecipient=target;status(result.summary,'success');
+  }
+  // Pointer-based drag from the grip handle: works with mouse, pen and touch (the handle opts out of scrolling).
+  let dragging=false;
+  function startDrag(grip,event) {
+    if(dragging||busy||(event.pointerType==='mouse'&&event.button!==0))return;
+    const tokenId=grip.closest('#selectedTokenPanel')?.dataset.tokenId||host.getToken()?.id,type=grip.dataset.giveDrag,id=grip.dataset.id;if(!tokenId)return;
+    event.preventDefault();dragging=true;
+    const startX=event.clientX,startY=event.clientY,label=grip.closest('.cp-card')?.querySelector('b')?.textContent||'Item';
+    let ghost=null,bar=null,over=null,moved=false,frame=0,lastX=startX,lastY=startY;
+    const chipAt=(x,y)=>document.elementFromPoint(x,y)?.closest?.('[data-give-target]')||null;
+    // Re-applied every frame so highlighting survives any re-render.
+    const mark=chip=>{if(chip!==over)over?.classList.remove('is-over');over=chip;over?.classList.add('is-over');};
+    const refresh=()=>{if(!moved)return;mark(chipAt(lastX,lastY));frame=requestAnimationFrame(refresh);};
+    const move=e=>{
+      lastX=e.clientX;lastY=e.clientY;
+      if(!moved){if(Math.hypot(e.clientX-startX,e.clientY-startY)<6)return;moved=true;ghost=document.createElement('div');ghost.className='od-drag-ghost';ghost.textContent=label;document.body.append(ghost);
+        // Drop targets exist only while dragging, pinned to the bottom of the view so they never cover the inventory.
+        bar=document.createElement('div');bar.className='od-give-overlay';bar.innerHTML='<span class="cp-muted">Drop on a character to give “'+esc(label)+'”</span>'+recipientsFor(host.getToken(tokenId)).map(t=>'<span class="od-give-chip" data-give-target="'+esc(t.id)+'">'+esc(t.name||t.id)+'</span>').join('');document.body.append(bar);document.body.classList.add('od-giving');frame=requestAnimationFrame(refresh);}
+      ghost.style.transform='translate('+(e.clientX+12)+'px,'+(e.clientY+12)+'px)';mark(chipAt(e.clientX,e.clientY));
+    };
+    const cleanup=()=>{cancelAnimationFrame(frame);window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('pointercancel',cancel);window.removeEventListener('keydown',key);ghost?.remove();bar?.remove();over?.classList.remove('is-over');document.body.classList.remove('od-giving');dragging=false;};
+    const cancel=()=>cleanup();
+    const key=e=>{if(e.key==='Escape')cleanup();};
+    const up=e=>{
+      const target=moved?chipAt(e.clientX,e.clientY)?.dataset.giveTarget:'';cleanup();if(!target)return;
+      busy=true;giveFlow(tokenId,type,id,target).catch(error=>status(error.message,'error')).finally(()=>{busy=false;render();});
+    };
+    window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancel);window.addEventListener('keydown',key);
+  }
+  document.addEventListener('pointerdown',event=>{const grip=event.target.closest?.('[data-give-drag]');if(grip)startDrag(grip,event);});
   async function handle(action,node) {
     if(action==='vehicle-toggle'||action==='vehicle-enter'||action==='vehicle-exit'){
       const vehicle=getToken(),data=vehicle&&host.tracker(vehicle);if(!vehicle||vehicle.visible===false&&getRole()!=='GM')throw Error('Vehicle is unavailable.');
@@ -160,15 +213,7 @@ export function installCharacterTools(host) {
       const result=await host.useItem(tokenId,id,target.id,item.subtype==='repairkit'?value.gear||'':value.part||'',attribute);
       status(result.summary,result.success?'success':'error');return;
     } else if(action==='transfer-entry') {
-      const type=node.dataset.entryType,entry=findInventoryEntry(host.tracker(token),type,id);if(!entry)throw new Error('Item no longer exists.');
-      const max=type==='ammo'||type==='item'?Number(entry.quantity)||0:1;if(max<1)throw new Error('Nothing to give.');
-      const targets=host.getTokens().filter(t=>t.id!==tokenId&&(getRole()==='GM'||t.visible!==false)&&!host.tracker(t).odyssey.vehicle?.enabled);
-      if(!targets.length)throw new Error('There is no other character to give this to.');
-      const fields=[{name:'target',label:'Give to',value:'',required:true,options:[['','Choose character'],...targets.map(t=>[t.id,t.name||t.id])]}];
-      if(max>1)fields.push({name:'quantity',label:'Quantity (1–'+max+')',type:'number',min:1,max,value:1,required:true});
-      const value=await formDialog('Give '+entry.name,fields,{submitLabel:'Give',message:type==='weapon-ranged'?'A mounted magazine goes with the weapon.':''});if(!value)return;
-      const result=await host.transferEntry(tokenId,value.target,type,id,max>1?Number(value.quantity):1);
-      status(result.summary,'success');return;
+      await giveFlow(tokenId,node.dataset.entryType,id);return;
     } else if(action==='reload-weapon') {
       const index=Number(node.dataset.index),ammoId=readSelect(panel,'data-reload-kind',index);await mutate(tokenId,t=>reloadMagazine(t.odyssey,index,ammoId),true);
     } else if(action==='delete-item') {
@@ -247,5 +292,5 @@ export function installCharacterTools(host) {
       const vehicle=host.tracker(token).odyssey.vehicle;if(!vehicle?.enabled&&getRole()!=='GM')return '';
       const driver=vehicle?.pilotTokenId&&getToken(vehicle.pilotTokenId),canExit=getRole()==='GM'||driver&&canControl(driver);
       return '<div class="cp-screen cp-row od-vehicle"><span class="cp-section-title">Vehicle</span>'+(vehicle?.enabled?(vehicle.pilotTokenId?'<span class="cp-pill">Driver: '+esc(driver?.name||'Unavailable')+'</span>'+(canExit?'<button type="button" data-od-action="vehicle-exit" title="Exit vehicle">Exit vehicle</button>':''):'<span class="cp-muted">No driver</span><button type="button" data-od-action="vehicle-enter" title="Enter vehicle">Enter vehicle</button>'):'')+(getRole()==='GM'?'<button type="button" data-od-action="vehicle-toggle" title="'+(vehicle?.enabled?'Make ordinary character':'Mark as vehicle')+'">'+(vehicle?.enabled?'Make ordinary character':'Mark as vehicle')+'</button>':'')+'</div>';
-    },syncPool:schedulePoolScan,isBusy:()=>busy,renderInventory:tracker=>disabledWhileBusy(inventoryView(tracker,getRole()==='GM')),renderTemplates:()=>getRole()!=='GM'?'':disabledWhileBusy(`${storageError?`<p class="cp-banner err">Local library could not be read: ${esc(storageError)}. Export JSON before replacing it.</p>`:''}${templatesView(library,getRole()==='GM')}`)};
+    },syncPool:schedulePoolScan,isBusy:()=>busy,renderInventory:tracker=>disabledWhileBusy(inventoryView(tracker,getRole()==='GM',recipientsFor(host.getToken()))),renderTemplates:()=>getRole()!=='GM'?'':disabledWhileBusy(`${storageError?`<p class="cp-banner err">Local library could not be read: ${esc(storageError)}. Export JSON before replacing it.</p>`:''}${templatesView(library,getRole()==='GM')}`)};
 }

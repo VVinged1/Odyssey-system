@@ -1281,3 +1281,13 @@ select {
 .od-wound-count small{font-size:10px;}
 
 .od-body-readonly{width:100%;table-layout:auto;}.od-body-readonly td:first-child{overflow-wrap:anywhere;}.od-body-readonly td:not(:first-child){white-space:nowrap;font-variant-numeric:tabular-nums;}
+
+/* Item transfer: drag handle, recipient strip (drop targets) and drag ghost */
+.od-grip{display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto;width:20px;height:28px;margin-right:-2px;color:var(--muted);cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;border-radius:6px}
+.od-grip:hover{color:var(--text)}.od-grip svg{display:block;width:17px;height:17px;pointer-events:none}
+.od-give-overlay{position:fixed;left:8px;right:8px;bottom:8px;z-index:9999;display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:10px;background:var(--panel);border:1px solid #3ea6ff;border-radius:12px;box-shadow:0 6px 24px rgba(0,0,0,.5)}
+.od-give-overlay .cp-muted{flex:1 0 100%;font-size:11px}
+.od-give-chip{border:1px dashed #3ea6ff;border-radius:999px;padding:7px 14px;font-size:12px;color:#cfe6ff;background:var(--panel-2)}
+body.od-giving,body.od-giving *{cursor:grabbing!important;user-select:none;-webkit-user-select:none}
+.od-give-chip.is-over{background:rgba(62,166,255,.22);border-style:solid;border-color:#3ea6ff;color:var(--text)}
+.od-drag-ghost{position:fixed;left:0;top:0;z-index:10000;pointer-events:none;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 10px;border:1px solid #3ea6ff;border-radius:999px;background:var(--panel-2);color:var(--text);font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.45)}

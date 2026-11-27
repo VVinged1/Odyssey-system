@@ -100,3 +100,11 @@ export function transferEntry(source, target, type, id, quantity = 1) {
   to.inventory = normalizeInventory(to.inventory, to.weapons.ranged, '', to.skillLabels);
   return {name: weapon.name, quantity: 1};
 }
+
+// Nearest characters first (by map position); ties keep the scene order.
+export function orderRecipients(source, tokens) {
+  const at = t => t?.position || {x: 0, y: 0}, from = at(source);
+  const distance = t => Math.hypot(at(t).x - from.x, at(t).y - from.y);
+  return tokens.map((token, index) => ({token, index, distance: distance(token)}))
+    .sort((a, b) => a.distance - b.distance || a.index - b.index).map(row => row.token);
+}

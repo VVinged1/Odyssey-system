@@ -6,35 +6,63 @@ import {fileURLToPath} from 'node:url';
 // grenade.js reuses the real V1 damage math, which lives in a module that imports the Owlbear SDK: bundle it against the test SDK.
 const root=path.resolve(fileURLToPath(new URL('..',import.meta.url)));
 const bundle=await build({entryPoints:[path.join(root,'grenade.js')],bundle:true,format:'esm',platform:'node',write:false,alias:{'@owlbear-rodeo/sdk':path.join(root,'scripts/fixtures/mockSdk.js')}});
-const {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,SCATTER_METERS}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,throwDifficulty,rollThrowCheck,resolveThrowCheck,SCATTER_METERS}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 let n=0;const test=(name,fn)=>{fn();n++;console.log('PASS',name);};
+const seq=values=>{const queue=[...values];return ()=>{if(!queue.length)throw Error('Unexpected random draw.');return queue.shift();};};
 const stage=outcome=>({kind:'skill',result:{outcome}});
 const check=(success,...outcomes)=>({mode:'skill',success,stages:outcomes.map(stage)});
-test('Success lands on target; failure beyond 5 m scatters; inside 5 m a plain failure still lands',()=>{
-  assert.deepEqual(throwResolution(check(true,'success'),12),{landing:'aimed',crit:'',noDodge:false});
-  assert.equal(throwResolution(check(false,'failure'),12).landing,'scatter');
-  assert.equal(throwResolution(check(false,'failure'),5).landing,'aimed');assert.equal(throwResolution(check(false,'failure'),5.1).landing,'scatter');
+test('Difficulty bands: none up to 5 m, d100 up to 15 m, then d100 +1 per full metre over 15',()=>{
+  assert.deepEqual(throwDifficulty(1,seq([])),{value:0,label:'≤5 m: difficulty 0'});assert.equal(throwDifficulty(5,seq([])).value,0);// no draw in the near band
+  assert.equal(throwDifficulty(5.1,seq([.495])).value,50);assert.equal(throwDifficulty(15,seq([.495])).value,50);
+  assert.equal(throwDifficulty(15.4,seq([.495])).value,50);// no full metre past 15 yet
+  assert.equal(throwDifficulty(16,seq([.495])).value,51);assert.equal(throwDifficulty(20,seq([.005])).value,6);assert.equal(throwDifficulty(45.9,seq([.995])).value,130);
 });
-test('Critical failure always drops at the thrower; critical success lands exactly and cannot be avoided',()=>{
-  for(const d of [1,5,30])assert.equal(throwResolution(check(false,'critical-failure'),d).landing,'thrower');
-  assert.equal(throwResolution(check(false,'success','critical-failure'),2).landing,'thrower');// attribute passed, skill critically failed
-  assert.deepEqual(throwResolution(check(true,'critical-success'),30),{landing:'aimed',crit:'success',noDodge:true});
-  assert.equal(throwResolution(check(false,'critical-success'),30).crit,'success');
+test('Throw check: d100 + skill×10 against the difficulty; criticals are the usual 95+/5- rolls',()=>{
+  let r=rollThrowCheck(0,3,seq([.495]));assert.equal(r.outcome,'success');assert.equal(r.totalSecondary,0);
+  r=rollThrowCheck(3,10,seq([.195,.495]));assert.equal([r.totalPrimary,r.totalSecondary,r.outcome].join('|'),'50|50|failure');// a tie fails
+  r=rollThrowCheck(3,10,seq([.205,.495]));assert.equal(r.outcome,'success');// 51 > 50
+  r=rollThrowCheck(0,40,seq([.945,.995]));assert.equal(r.outcome,'critical-success');// roll 95 beats any difficulty
+  r=rollThrowCheck(10,3,seq([.045]));assert.equal(r.outcome,'critical-failure');// roll 5 fails even with no difficulty and a maxed skill
+  assert.equal(rollThrowCheck(0,3,seq([.935])).outcome,'success');assert.equal(rollThrowCheck(0,3,seq([.055])).outcome,'success');// 94 and 6 are not critical
+  assert.match(rollThrowCheck(0,20,seq([.5,.5])).note,/d100 \+5/);
 });
-test('No skill means no roll: always on target, no criticals',()=>{
-  assert.deepEqual(throwResolution({mode:'none',success:true,stages:[]},50),{landing:'aimed',crit:'',noDodge:false});
+test('Throw check pipeline: no skill = no roll; unknown skill = characteristic first, then level 0',()=>{
+  const odyssey={skills:{Throwing:2},skillLabels:{Throwing:'Throwing'},grantedSkills:{},attributes:{Reaction:10}},attributes=['Reaction','Agility'];let rolled=[];
+  const run=(useSkill,{attribute='',char={outcome:'success'},throwRolls=[.495,.495],distance=10}={})=>resolveThrowCheck({odyssey,item:{useSkill},attribute,distance,attributes,rollCharacter:()=>({...char}),rollThrow:(level,d)=>{rolled.push(level);return rollThrowCheck(level,d,seq(throwRolls));}});
+  let r=run('');assert.deepEqual([r.mode,r.success,r.stages.length],['none',true,0]);
+  r=run('Throwing',{throwRolls:[.395,.495]});assert.deepEqual([r.mode,rolled.at(-1),r.success],['skill',2,true]);// 40+20 > 50
+  r=run('Throwing',{throwRolls:[.195,.495]});assert.equal(r.success,false);
+  assert.throws(()=>run('Alchemy'),/Choose a characteristic/);
+  rolled=[];r=run('Alchemy',{attribute:'Reaction',char:{outcome:'failure'}});assert.equal(r.success,false);assert.equal(rolled.length,0);assert.equal(r.stages.length,1);// failed characteristic: no throw roll
+  r=run('Alchemy',{attribute:'Reaction',throwRolls:[.495,.0]});assert.deepEqual([rolled.at(-1),r.stages.map(s=>s.kind)],[0,['attribute','random']]);
+});
+test('Landing: success on target, failure scatters, critical failure at the thrower, critical success unavoidable',()=>{
+  assert.deepEqual(throwResolution(check(true,'success')),{landing:'aimed',crit:'',noDodge:false});assert.equal(throwResolution(check(false,'failure')).landing,'scatter');
+  assert.equal(throwResolution(check(false,'critical-failure')).landing,'thrower');assert.equal(throwResolution(check(false,'success','critical-failure')).landing,'thrower');// attribute passed, throw critically failed
+  assert.deepEqual(throwResolution(check(true,'critical-success')),{landing:'aimed',crit:'success',noDodge:true});
+  assert.deepEqual(throwResolution({mode:'none',success:true,stages:[]}),{landing:'aimed',crit:'',noDodge:false});
 });
 test('Scatter offset stays within the configured distance band',()=>{
   const [min,max]=SCATTER_METERS;for(const [a,b] of [[0,0],[.25,.5],[.99,.999],[.5,1-1e-9]]){const o=scatterOffset(a,b);assert.ok(o.meters>=min&&o.meters<=max);assert.ok(Math.abs(Math.hypot(o.dx,o.dy)-o.meters)<1e-9);}
 });
-test('Blast damage is the margin over armor; avoiding halves it',()=>{
-  assert.equal(blastDamage({blastDamage:20},0).serious,1);assert.equal(blastDamage({blastDamage:20},19).minor,1);assert.equal(blastDamage({blastDamage:20},20).label,'No damage.');
-  assert.equal(blastDamage({blastDamage:40},0).crit,1);assert.equal(blastDamage({blastDamage:40},0,true).serious,1);assert.equal(blastDamage({blastDamage:0},0).crit,0);
+test('Zones: 100% in the inner third of the radius, 50% in the middle, 25% in the outer, boundaries inclusive',()=>{
+  const f=(m,r)=>blastFactor(m,r);
+  assert.deepEqual([0,1,2,2.01,4,4.01,6].map(m=>f(m,6)),[1,1,1,.5,.5,.25,.25]);assert.deepEqual([1.5,1.51,3,3.01,4.5].map(m=>f(m,4.5)),[1,.5,.5,.25,.25]);assert.equal(f(0,0),.25);
 });
-test('Effect bonuses halve toward zero when avoided and empty effects are detected',()=>{
+test('Blast damage: zone factor, avoided halves again, margin over armor',()=>{
+  const item={blastDamage:40};
+  assert.equal(blastDamage(item,6,1).crit,1);// 34
+  assert.equal(blastDamage(item,6,.5).serious,1);// 20-6
+  assert.equal(blastDamage(item,6,.25).minor,1);// 10-6
+  assert.equal(blastDamage(item,6,.125).label,'No damage.');// 5 < armor
+  assert.equal(blastDamage({blastDamage:0},0,1).crit,0);assert.equal(blastDamage({blastDamage:20},0).serious,1);
+});
+test('Effect bonuses scale and round toward zero; vanished entries are dropped',()=>{
   const item={bonuses:{attributes:{Reaction:-5,Perception:-3,Endurance:-1},skills:{Shoot:-4}}};
-  assert.deepEqual(blastBonuses(item,true).attributes,{Reaction:-2,Perception:-1});assert.deepEqual(blastBonuses(item,true).skills,{Shoot:-2});assert.equal(blastBonuses(item).attributes.Reaction,-5);
-  assert.equal(hasBlastEffect(item),true);assert.equal(hasBlastEffect({bonuses:{attributes:{},skills:{}}}),false);assert.equal(hasBlastEffect({}),false);
+  assert.deepEqual(blastBonuses(item,1).attributes,{Reaction:-5,Perception:-3,Endurance:-1});
+  assert.deepEqual([blastBonuses(item,.5).attributes,blastBonuses(item,.5).skills],[{Reaction:-2,Perception:-1},{Shoot:-2}]);
+  assert.deepEqual([blastBonuses(item,.25).attributes,blastBonuses(item,.25).skills],[{Reaction:-1},{Shoot:-1}]);
+  assert.equal(hasBlastEffect(item),true);assert.equal(hasBlastEffect({bonuses:blastBonuses({bonuses:{attributes:{Endurance:-1},skills:{}}},.25)}),false);assert.equal(hasBlastEffect({}),false);
 });
 await (async()=>{
   const tokens=[{id:'a',d:0},{id:'b',d:4.9},{id:'c',d:5},{id:'d',d:5.01},{id:'e',d:null}];

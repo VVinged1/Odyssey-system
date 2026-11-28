@@ -3,22 +3,28 @@
 A consumable with use type **Grenade** (Items → Usable). Click **Throw…** on the item, then click a spot on the map.
 
 ## Item fields (GM, item editor)
-- **Blast radius (m)** and **Throw range (m, 0 = unlimited)**.
+- **Blast radius (m)**. There is no throw range limit: distance only changes the difficulty.
 - **Damage to Torso** and **Armor penetration**: 0 damage = no damage.
-- **Effect**: attribute/skill bonuses (use negative values for penalties) become a temporary effect on everyone hit. **Effect duration** is only a note shown on the effect chip; effects are removed by hand (GM, × on the chip).
+- **Effect**: a grenade item that carries attribute/skill bonuses (negative = penalties) turns them into a temporary effect on everyone hit, with **Effect duration** as a note on the chip (effects are removed by hand, GM ×). The grenade editor no longer shows the bonus editor, so new grenades only do damage until an effect editor/types are added; items that already carry bonuses keep working.
 - **Use skill** (optional, e.g. Throwing): the throw check. Without a skill the grenade always lands on target and has no criticals. A skill the character does not know asks for a characteristic first, then d100 vs d100, like other usables.
 
 So a frag grenade is "damage", a flashbang is "Endurance/Reaction/Perception penalties", smoke is "Perception and shooting/melee skill penalties", and a grenade may have both. EMP and other technology effects are not automated yet: the GM calls the check (d100 vs d100 + protection) by hand.
 
 ## Throw
 1. The map click picks the aim point; distance from the thrower is measured with the scene grid (needs metres/feet ruler units).
-2. The check is rolled: **critical failure** drops the grenade at the thrower's feet; **critical success** lands exactly and nobody can avoid it. Within **5 m** (rolled along the ground) a plain failure still lands on target; further away a plain failure **scatters** 1–3 m in a random direction.
-3. A preview shows the blast circle on the map and everyone inside the radius (centre-to-centre distance, hidden characters included; players see "Hidden character"). Nothing is spent until **Detonate**; Cancel spends nothing.
-4. The GM can override the detonation point (aimed spot / scattered landing / thrower's feet / dud) and tick **avoided** per target (Reaction, at the GM's discretion): damage and effect are halved. Players' throws apply without avoidance; the GM can fix results by hand.
+2. Accuracy roll **d100 + skill×10** against a difficulty set by the distance:
+   | Distance | Difficulty |
+   | --- | --- |
+   | up to 5 m | none (0): only a critical failure can go wrong |
+   | over 5 up to 15 m | d100 |
+   | over 15 m | d100 + 1 for every full metre past 15 (19 m → +4) |
+   Ties fail. Criticals are the usual ones: roll ≥95 critical success (lands exactly, nobody can avoid it), roll ≤5 critical failure (drops at the thrower's feet). A plain failure **scatters** the grenade 1–3 m in a random direction.
+3. A preview shows the blast circle on the map and everyone inside the radius (centre-to-centre distance and damage share; hidden characters included, players see "Hidden character"). Nothing is spent until **Detonate**; Cancel spends nothing.
+4. The GM can override the detonation point (aimed spot / scattered landing / thrower's feet / dud) and tick **avoided** per target (Reaction, at the GM's discretion): halves damage and effect again. Players' throws apply without avoidance; the GM can fix results by hand.
 5. One grenade is spent and everyone hit is written in a single update.
 
 ## Damage
-Automatic hit on the **Torso**, no spread by distance. The grenade's damage is the margin over armor (armor reduced by penetration), using the same thresholds as weapon damage: >0 minor, ≥6 serious, ≥31 critical (1 Crit per started 30). Special protection and worn equipment absorb as for a normal hit. Avoided: damage is halved (rounded down) first.
+Automatic hit on the **Torso**. Damage and effect fall off from the centre in three equal rings of the radius: **100%** in the inner third, **50%** in the middle third, **25%** in the outer third (boundaries count as the inner ring); an avoided hit halves it again. The scaled damage (rounded down) is the margin over armor (armor reduced by penetration), using the same thresholds as weapon damage: >0 minor, ≥6 serious, ≥31 critical (1 Crit per started 30). Special protection and worn equipment absorb as for a normal hit. Effect values are scaled the same way, rounding toward zero (a small penalty can vanish at the edge).
 
 ## Notes
 - The blast circle assumes Owlbear draws circle shapes from their centre; verify once in a real scene.

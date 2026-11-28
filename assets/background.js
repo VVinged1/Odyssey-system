@@ -562,7 +562,6 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     criticalMax: int(r.criticalMax, 999),
     criticalDamage: int(r.criticalDamage, int(r.criticalMax, 999)),
     blastRadius: num(r.blastRadius, 999),
-    throwRange: num(r.throwRange, 999),
     blastDamage: int(r.blastDamage, 999),
     blastPenetration: Math.max(-99, Math.min(99, Math.trunc(Number(r.blastPenetration) || 0))),
     effectDuration: text(r.effectDuration, 80),

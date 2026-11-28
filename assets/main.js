@@ -829,7 +829,6 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     criticalMax: int(r.criticalMax, 999),
     criticalDamage: int(r.criticalDamage, int(r.criticalMax, 999)),
     blastRadius: num(r.blastRadius, 999),
-    throwRange: num(r.throwRange, 999),
     blastDamage: int(r.blastDamage, 999),
     blastPenetration: Math.max(-99, Math.min(99, Math.trunc(Number(r.blastPenetration) || 0))),
     effectDuration: text(r.effectDuration, 80),
@@ -5980,30 +5979,70 @@ function buildAttackSummary({ part, outcome, damage, attackRoll, attackTotal, de
 }
 
 // grenade.js
-var ROLL_ZONE_METERS = 5;
+var NEAR_METERS = 5;
+var MID_METERS = 15;
 var SCATTER_METERS = [1, 3];
-function throwResolution(check, distanceMeters2) {
-  const results = (check?.stages || []).map((stage) => stage.result?.outcome);
-  const critFail = results.includes("critical-failure");
-  const critSuccess = !critFail && results.at(-1) === "critical-success";
-  const rolled = check && check.mode !== "none";
+var BLAST_ZONES = [[1 / 3, 1], [2 / 3, 0.5], [1, 0.25]];
+var percent = (rand) => Math.floor(rand() * 100) + 1;
+function throwDifficulty(distance, rand = Math.random) {
+  if (distance <= NEAR_METERS) return { value: 0, label: `\u2264${NEAR_METERS} m: difficulty 0` };
+  const roll = percent(rand);
+  if (distance <= MID_METERS) return { value: roll, label: `${NEAR_METERS}\u2013${MID_METERS} m: d100` };
+  const extra = Math.floor(distance - MID_METERS);
+  return { value: roll + extra, label: `>${MID_METERS} m: d100 +${extra}` };
+}
+function rollThrowCheck(skillLevel, distance, rand = Math.random) {
+  const rollPrimary = percent(rand), level = Number(skillLevel) || 0, totalPrimary = rollPrimary + level * 10;
+  const difficulty = throwDifficulty(distance, rand);
+  let result = totalPrimary > difficulty.value ? "Check Passed" : "Check Failed", outcome = result === "Check Passed" ? "success" : "failure";
+  if (rollPrimary >= 95) {
+    result = "Critical Success";
+    outcome = "critical-success";
+  } else if (rollPrimary <= 5) {
+    result = "Critical Failure";
+    outcome = "critical-failure";
+  }
+  return { rollPrimary, rollSecondary: difficulty.value, baseSkill: level, modifier: 0, totalPrimary, totalSecondary: difficulty.value, result, outcome, note: difficulty.label };
+}
+var passed2 = (result) => ["success", "critical-success"].includes(result.outcome);
+function resolveThrowCheck({ odyssey, item, attribute, distance, rollCharacter, rollThrow, attributes }) {
+  const requirement = itemUseRequirement(odyssey, item), stages = [];
+  if (requirement.mode === "none") return { ...requirement, stages, success: true };
+  if (requirement.mode === "attribute") {
+    if (!(attributes || []).includes(attribute)) throw new Error("Choose a characteristic for the unknown skill.");
+    const result2 = rollCharacter(odyssey.attributes[attribute] || 0, 0);
+    stages.push({ kind: "attribute", name: attribute, result: result2 });
+    if (!passed2(result2)) return { ...requirement, stages, success: false };
+  }
+  const result = rollThrow(requirement.mode === "skill" ? requirement.level : 0, distance);
+  stages.push({ kind: requirement.mode === "skill" ? "skill" : "random", name: requirement.mode === "skill" ? requirement.skill : "d100", result });
+  return { ...requirement, stages, success: passed2(result) };
+}
+function throwResolution(check) {
+  const outcomes = (check?.stages || []).map((stage) => stage.result?.outcome);
+  const critFail = outcomes.includes("critical-failure");
+  const critSuccess = !critFail && outcomes.at(-1) === "critical-success";
   if (critFail) return { landing: "thrower", crit: "failure", noDodge: false };
-  if (!rolled || critSuccess || check.success || distanceMeters2 <= ROLL_ZONE_METERS) return { landing: "aimed", crit: critSuccess ? "success" : "", noDodge: critSuccess };
+  if (check?.mode === "none" || critSuccess || check?.success) return { landing: "aimed", crit: critSuccess ? "success" : "", noDodge: critSuccess };
   return { landing: "scatter", crit: "", noDodge: false };
 }
 function scatterOffset(r1, r2) {
   const angle = r1 * Math.PI * 2, [min, max] = SCATTER_METERS, meters = min + r2 * (max - min);
   return { dx: Math.cos(angle) * meters, dy: Math.sin(angle) * meters, meters };
 }
-function blastDamage(item, armor, avoided = false) {
-  const base = Math.max(0, Number(item.blastDamage) || 0), damage = avoided ? Math.floor(base / 2) : base;
+function blastFactor(meters, radius) {
+  const share = radius > 0 ? meters / radius : 1;
+  return (BLAST_ZONES.find(([limit]) => share <= limit + 1e-9) || BLAST_ZONES.at(-1))[1];
+}
+function blastDamage(item, armor, factor = 1) {
+  const damage = Math.floor(Math.max(0, Number(item.blastDamage) || 0) * factor);
   return calculateDamage(0, 0, damage, Math.max(0, Number(armor) || 0));
 }
-function blastBonuses(item, avoided = false) {
+function blastBonuses(item, factor = 1) {
   const bonuses = normalizeBonuses(item.bonuses);
-  if (!avoided) return bonuses;
-  const half = (rows2) => Object.fromEntries(Object.entries(rows2 || {}).map(([key, value]) => [key, Math.trunc(value / 2)]).filter(([, value]) => value));
-  return { ...bonuses, attributes: half(bonuses.attributes), skills: half(bonuses.skills) };
+  if (factor === 1) return bonuses;
+  const scale = (rows2) => Object.fromEntries(Object.entries(rows2 || {}).map(([key, value]) => [key, Math.trunc(value * factor)]).filter(([, value]) => value));
+  return { ...bonuses, attributes: scale(bonuses.attributes), skills: scale(bonuses.skills) };
 }
 var hasBlastEffect = (item) => {
   const b = normalizeBonuses(item.bonuses);
@@ -6605,7 +6644,7 @@ function captureBlueprint(tracker, type, id) {
     }
   } else {
     values = {};
-    for (const key of ["kind", "name", "description", "armor", "criticalMax", "playerRemovable", "slots", "subtype", "healCritical", "abilities", "bonuses", "blastRadius", "throwRange", "blastDamage", "blastPenetration", "effectDuration"]) if (entry[key] !== void 0) values[key] = structuredClone(entry[key]);
+    for (const key of ["kind", "name", "description", "armor", "criticalMax", "playerRemovable", "slots", "subtype", "healCritical", "abilities", "bonuses", "blastRadius", "blastDamage", "blastPenetration", "effectDuration"]) if (entry[key] !== void 0) values[key] = structuredClone(entry[key]);
     values.quantity = 1;
     values.criticalDamage = 0;
     values.slots ?? (values.slots = [entry.slot || "any"]);
@@ -7113,12 +7152,12 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     let html = "";
     if (kind === "consumable") {
       html += select("subtype", "Use type", [["grenade", "Grenade"], ["medkit", "Medkit"], ["repairkit", "Repair kit"], ["stim", "Stim"]], values.subtype || "grenade");
-      html += '<label>Use skill \xB7 optional<input name="useSkill" maxlength="80" list="od-item-use-skills" value="' + esc2(values.useSkill || "") + '" placeholder="None \xB7 no check"></label><datalist id="od-item-use-skills">' + skillChoices.map(([key, label]) => '<option value="' + esc2(label) + '"></option>').join("") + '</datalist><p class="cp-muted">Known skill: skill check. Unknown skill: choose a characteristic, then d100 vs d100. Failed checks spend the item.</p>';
+      html += '<label>Use skill \xB7 optional<input name="useSkill" maxlength="80" list="od-item-use-skills" value="' + esc2(values.useSkill || "") + '" placeholder="None \xB7 no check"></label><datalist id="od-item-use-skills">' + skillChoices.map(([key, label]) => '<option value="' + esc2(label) + '"></option>').join("") + "</datalist>" + ((values.subtype || "grenade") === "grenade" ? '<p class="cp-muted">Unknown skill: choose a characteristic first, then the throw is rolled with skill level 0.</p>' : '<p class="cp-muted">Known skill: skill check. Unknown skill: choose a characteristic, then d100 vs d100. Failed checks spend the item.</p>');
       if (["medkit", "repairkit"].includes(values.subtype)) html += field("healCritical", "Critical wounds restored", values.healCritical ?? 1, "number");
       if (values.subtype === "stim") html += bonusEditor(values.bonuses, false);
       if (!values.subtype || values.subtype === "grenade") {
         const num2 = (name, label, value, { min = 0, step = 1 } = {}) => "<label>" + label + '<input name="' + name + '" type="number" min="' + min + '" max="999" step="' + step + '" value="' + esc2(value ?? 0) + '"></label>';
-        html += num2("blastRadius", "Blast radius \xB7 m", values.blastRadius ?? 3, { step: 0.5 }) + num2("throwRange", "Throw range \xB7 m \xB7 0 = unlimited", values.throwRange ?? 0, { step: 1 }) + num2("blastDamage", "Damage to Torso \xB7 0 = none", values.blastDamage ?? 0) + num2("blastPenetration", "Armor penetration", values.blastPenetration ?? 0, { min: -99 }) + '<label>Effect duration \xB7 note<input name="effectDuration" maxlength="80" value="' + esc2(values.effectDuration || "") + '" placeholder="e.g. 3 rounds"></label>' + bonusEditor(values.bonuses, true, false) + '<p class="cp-muted">Thrown at a spot on the map. Everyone in the radius is hit. Damage hits the Torso (armor reduced by penetration). Bonuses/penalties below become a temporary effect on everyone hit (use negative values); duration is only a note, remove the effect by hand. Set \u201CUse skill\u201D above (e.g. Throwing) for the throw check; without a skill the grenade always lands on target with no criticals. Within 5 m the grenade is rolled to the exact spot; criticals still apply.</p>';
+        html += num2("blastRadius", "Blast radius \xB7 m", values.blastRadius ?? 3, { step: 0.5 }) + num2("blastDamage", "Damage to Torso \xB7 0 = none", values.blastDamage ?? 0) + num2("blastPenetration", "Armor penetration", values.blastPenetration ?? 0, { min: -99 }) + '<label>Effect duration \xB7 note<input name="effectDuration" maxlength="80" value="' + esc2(values.effectDuration || "") + '" placeholder="e.g. 3 rounds"></label><p class="cp-muted">Thrown at a spot on the map; everyone in the radius is hit: 100% in the inner third, 50% in the middle third, 25% in the outer third. Damage hits the Torso (armor reduced by penetration). Set \u201CUse skill\u201D above (e.g. Throwing) for the throw check, d100 + skill vs a difficulty by distance: up to 5 m none, 5\u201315 m d100, beyond that d100 +1 per metre over 15. Without a skill the grenade always lands on target with no criticals.</p>';
       }
     }
     if (kind === "resource") html += bonusEditor(values.bonuses, true, false);
@@ -7410,7 +7449,7 @@ function grenadeDialog(prep, gm, host) {
   const outcome = (prep.crit === "success" ? "\u{1F3AF} Critical success: no one can avoid it. " : prep.crit === "failure" ? "\u{1F480} Critical failure. " : "") + (prep.rolled ? prep.success ? "Throw succeeded." : "Throw failed." : "No throw check.");
   const draw = () => {
     const chosen = key === "dud" ? null : prep.options[key], list = chosen?.affected || [];
-    dialog.innerHTML = "<form><h2>Throw " + esc2(prep.itemName) + "</h2><p>" + esc2(outcome) + " Distance " + prep.distance + " m \xB7 blast " + prep.radius + " m.</p>" + (prep.rolls ? '<p class="cp-muted">' + esc2(prep.rolls) + "</p>" : "") + (gm ? '<label>Detonation<select name="option">' + keys.map((k) => '<option value="' + k + '" ' + (k === key ? "selected" : "") + ">" + esc2(labels[k]) + (k === prep.proposed ? " \xB7 rolled" : "") + "</option>").join("") + "</select></label>" : "<p>" + esc2(labels[key]) + ".</p>") + '<div class="cp-section-title">' + (list.length ? "In the blast" : "Nobody is in the blast") + "</div>" + list.map((a) => '<label class="od-avoid"><input type="checkbox" name="avoid" value="' + esc2(a.id) + '" ' + (!gm || prep.noDodge ? "disabled" : "") + "><span><b>" + esc2(a.name) + '</b><br><span class="cp-muted">' + a.meters + " m" + (gm && !prep.noDodge ? " \xB7 tick if avoided (halves damage and effect)" : "") + "</span></span></label>").join("") + '<div class="cp-row"><button type="submit">Detonate</button><button type="button" class="secondary" data-cancel>Cancel</button></div></form>';
+    dialog.innerHTML = "<form><h2>Throw " + esc2(prep.itemName) + "</h2><p>" + esc2(outcome) + " Distance " + prep.distance + " m \xB7 blast " + prep.radius + " m.</p>" + (prep.rolls ? '<p class="cp-muted">' + esc2(prep.rolls) + "</p>" : "") + (gm ? '<label>Detonation<select name="option">' + keys.map((k) => '<option value="' + k + '" ' + (k === key ? "selected" : "") + ">" + esc2(labels[k]) + (k === prep.proposed ? " \xB7 rolled" : "") + "</option>").join("") + "</select></label>" : "<p>" + esc2(labels[key]) + ".</p>") + '<div class="cp-section-title">' + (list.length ? "In the blast" : "Nobody is in the blast") + "</div>" + list.map((a) => '<label class="od-avoid"><input type="checkbox" name="avoid" value="' + esc2(a.id) + '" ' + (!gm || prep.noDodge ? "disabled" : "") + "><span><b>" + esc2(a.name) + '</b><br><span class="cp-muted">' + a.meters + " m \xB7 " + Math.round((a.factor || 1) * 100) + "%" + (gm && !prep.noDodge ? " \xB7 tick if avoided (halves damage and effect)" : "") + "</span></span></label>").join("") + '<div class="cp-row"><button type="submit">Detonate</button><button type="button" class="secondary" data-cancel>Cancel</button></div></form>';
     void host.showBlast(chosen?.center, prep.radius);
   };
   return new Promise((resolve) => {
@@ -11293,7 +11332,7 @@ async function pickGrenadePoint(sourceId) {
   setStatus("Click the map where the grenade should land. Esc cancels.", "info");
   return picked;
 }
-var checkStagesText = (check) => check.stages.map((stage) => stage.kind === "attribute" ? `${stage.name}: ${stage.result.roll} vs ${stage.result.finalAttribute} (${stage.result.result})` : `${stage.name}: ${stage.result.totalPrimary} vs ${stage.result.totalSecondary} (${stage.result.result})`).join(" \u2192 ");
+var checkStagesText = (check) => check.stages.map((stage) => stage.kind === "attribute" ? `${stage.name}: ${stage.result.roll} vs ${stage.result.finalAttribute} (${stage.result.result})` : `${stage.name}: ${stage.result.totalPrimary} vs ${stage.result.totalSecondary}${stage.result.note ? " [" + stage.result.note + "]" : ""} (${stage.result.result})`).join(" \u2192 ");
 async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
   const source = getCharacterById(sourceId);
   if (!source || !canUseToken(source)) throw new Error("Character is unavailable.");
@@ -11303,9 +11342,8 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
   if (!(item.blastRadius > 0)) throw new Error("This grenade has no blast radius. Set it in the item editor.");
   const measure = await sceneMeasure(), origin = await tokenCenter(source), distance = await measure(origin, aim);
   if (distance == null) throw new Error("Set scene ruler units to metres or feet to measure the throw.");
-  if (item.throwRange > 0 && distance > item.throwRange) throw new Error(`Out of range: ${Math.round(distance * 10) / 10} m, this grenade reaches ${item.throwRange} m.`);
-  const check = resolveItemUseCheck({ odyssey, item, attribute, rollCharacter: rollCharacterCheck, rollSkill: rollSkillCheck });
-  const resolution = throwResolution(check, distance);
+  const check = resolveThrowCheck({ odyssey, item, attribute, distance, attributes: ATTRIBUTES, rollCharacter: rollCharacterCheck, rollThrow: rollThrowCheck });
+  const resolution = throwResolution(check);
   const [dpi, scale] = await Promise.all([lib_default.scene.grid.getDpi(), lib_default.scene.grid.getScale()]), pxPerMeter = dpi / distanceMeters(1, scale);
   const offset = scatterOffset(Math.random(), Math.random());
   const points = { aimed: aim, thrower: origin, scatter: { x: aim.x + offset.dx * pxPerMeter, y: aim.y + offset.dy * pxPerMeter } };
@@ -11313,7 +11351,7 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
   const options = {};
   for (const key of /* @__PURE__ */ new Set([resolution.landing, "aimed", "thrower"])) {
     const hits = await blastTargets(points[key], tokens, item.blastRadius, async (point, token) => measure(point, await tokenCenter(token)));
-    options[key] = { center: points[key], affected: hits.map(({ token, meters }) => ({ id: token.id, name: token.visible === false && playerRole !== "GM" ? "Hidden character" : getCharacterName(token), meters: Math.round(meters * 10) / 10 })) };
+    options[key] = { center: points[key], affected: hits.map(({ token, meters }) => ({ id: token.id, name: token.visible === false && playerRole !== "GM" ? "Hidden character" : getCharacterName(token), meters: Math.round(meters * 10) / 10, factor: blastFactor(meters, item.blastRadius) })) };
   }
   return {
     sourceId,
@@ -11330,7 +11368,7 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
     options
   };
 }
-function applyGrenadeBlast(data, item, avoided) {
+function applyGrenadeBlast(data, item, factor) {
   var _a;
   const notes = [];
   if (item.blastDamage > 0) {
@@ -11339,7 +11377,7 @@ function applyGrenadeBlast(data, item, avoided) {
     else {
       const special = data.body[SPECIAL_PART_NAME], specialActive = hasConfiguredSpecial(data) && (Number(special?.max) || 0) > 0 && (Number(special?.current) || 0) > 0;
       const armor = effectiveArmor((Number(part.armor) || 0) + (specialActive ? Number(special.armor) || 0 : 0), item.blastPenetration);
-      const damage = blastDamage(item, armor, avoided), before = getNormalizedPartState(part);
+      const damage = blastDamage(item, armor, factor), before = getNormalizedPartState(part);
       const resolved = projectDamageWithSpecialProtection({ specialPart: special ?? null, targetPart: part, damage, targetPartName: "Torso" });
       const projected = resolved.projectedTargetState, equipmentCrit = projected.critApplied || 0;
       if (resolved.specialActive && special) {
@@ -11357,11 +11395,12 @@ function applyGrenadeBlast(data, item, avoided) {
       notes.push(`Torso: ${damage.label.replace(/\.$/, "")}`);
     }
   }
-  if (hasBlastEffect(item)) {
+  const scaled = blastBonuses(item, factor);
+  if (hasBlastEffect({ bonuses: scaled })) {
     (_a = data.odyssey).effects ?? (_a.effects = []);
     if (data.odyssey.effects.length >= 100) notes.push("too many active effects");
     else {
-      data.odyssey.effects.push({ id: crypto.randomUUID(), name: item.name, bonuses: blastBonuses(item, avoided), ...item.effectDuration ? { duration: item.effectDuration } : {} });
+      data.odyssey.effects.push({ id: crypto.randomUUID(), name: item.name, bonuses: scaled, ...item.effectDuration ? { duration: item.effectDuration } : {} });
       notes.push(`effect${item.effectDuration ? " \xB7 " + item.effectDuration : ""}`);
     }
   }
@@ -11384,7 +11423,8 @@ async function commitGrenadeThrow(prep, { option, avoided = [] } = {}) {
     for (const hit of affected) {
       const token = items.find((t) => t.id === hit.id);
       if (!token) continue;
-      lines.push(`${hit.name} (${hit.meters} m${avoidedIds.has(hit.id) ? ", avoided" : ""}): ${applyGrenadeBlast(trackers.get(hit.id), item, avoidedIds.has(hit.id))}`);
+      const factor = (Number(hit.factor) || 1) * (avoidedIds.has(hit.id) ? 0.5 : 1);
+      lines.push(`${hit.name} (${hit.meters} m \xB7 ${Math.round(factor * 100)}%${avoidedIds.has(hit.id) ? ", avoided" : ""}): ${applyGrenadeBlast(trackers.get(hit.id), item, factor)}`);
     }
     item.quantity -= 1;
     itemName = item.name;

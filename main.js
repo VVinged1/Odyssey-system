@@ -1,14 +1,14 @@
 import {playerBodyPartsView} from './ui/playerBodyParts.js';
 import {implantAttacks,resolveAbilitySkill,activateImplantAbility} from './implantAbilities.js';
-import {applyCheckedItemUse,itemUseSummary,resolveItemUseCheck} from './itemUse.js';
-import {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets} from './grenade.js';
+import {applyCheckedItemUse,itemUseSummary} from './itemUse.js';
+import {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,resolveThrowCheck,rollThrowCheck} from './grenade.js';
 import {createFieldDrafts,createTokenWriteQueue} from './fieldDrafts.js';
 import {rangeAdjustment,rangeAdjustmentLabel,distanceMeters} from './rangeRules.js';
 import {createTargetDistance} from './targetDistance.js';
 import {arrangeCombatPanels} from './ui/combatLayout.js';
 import {installCompactButtons} from './ui/compactButtons.js';
 import {transferEntry} from './transfer.js';
-import {ARMOR_TRAINING,partWounds,adjustPartWound,useItemOnTracker,absorbEquipmentCritical,setCombinedPartHp,setCombinedPartMax,reconcileEquipment} from './characterRules.js';
+import {ATTRIBUTES,ARMOR_TRAINING,partWounds,adjustPartWound,useItemOnTracker,absorbEquipmentCritical,setCombinedPartHp,setCombinedPartMax,reconcileEquipment} from './characterRules.js';
 import { compactHud } from "./ui/compactHud.js";
 import { attributeCards, skillCards, effectChips } from "./ui/characterView.js";
 import { installCharacterTools } from "./ui/characterTools.js";
@@ -4809,7 +4809,7 @@ async function pickGrenadePoint(sourceId) {
 }
 const checkStagesText = (check) => check.stages.map((stage) => stage.kind === "attribute"
   ? `${stage.name}: ${stage.result.roll} vs ${stage.result.finalAttribute} (${stage.result.result})`
-  : `${stage.name}: ${stage.result.totalPrimary} vs ${stage.result.totalSecondary} (${stage.result.result})`).join(" → ");
+  : `${stage.name}: ${stage.result.totalPrimary} vs ${stage.result.totalSecondary}${stage.result.note ? " [" + stage.result.note + "]" : ""} (${stage.result.result})`).join(" → ");
 
 // Rolls the throw and works out who is hit for every possible detonation point.
 // Nothing is written and no grenade is spent until commitGrenadeThrow.
@@ -4822,9 +4822,8 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
   if (!(item.blastRadius > 0)) throw new Error("This grenade has no blast radius. Set it in the item editor.");
   const measure = await sceneMeasure(), origin = await tokenCenter(source), distance = await measure(origin, aim);
   if (distance == null) throw new Error("Set scene ruler units to metres or feet to measure the throw.");
-  if (item.throwRange > 0 && distance > item.throwRange) throw new Error(`Out of range: ${Math.round(distance * 10) / 10} m, this grenade reaches ${item.throwRange} m.`);
-  const check = resolveItemUseCheck({ odyssey, item, attribute, rollCharacter: rollCharacterCheck, rollSkill: rollSkillCheck });
-  const resolution = throwResolution(check, distance);
+  const check = resolveThrowCheck({ odyssey, item, attribute, distance, attributes: ATTRIBUTES, rollCharacter: rollCharacterCheck, rollThrow: rollThrowCheck });
+  const resolution = throwResolution(check);
   const [dpi, scale] = await Promise.all([OBR.scene.grid.getDpi(), OBR.scene.grid.getScale()]), pxPerMeter = dpi / distanceMeters(1, scale);
   const offset = scatterOffset(Math.random(), Math.random());
   const points = { aimed: aim, thrower: origin, scatter: { x: aim.x + offset.dx * pxPerMeter, y: aim.y + offset.dy * pxPerMeter } };
@@ -4832,14 +4831,14 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
   const options = {};
   for (const key of new Set([resolution.landing, "aimed", "thrower"])) {
     const hits = await blastTargets(points[key], tokens, item.blastRadius, async (point, token) => measure(point, await tokenCenter(token)));
-    options[key] = { center: points[key], affected: hits.map(({ token, meters }) => ({ id: token.id, name: token.visible === false && playerRole !== "GM" ? "Hidden character" : getCharacterName(token), meters: Math.round(meters * 10) / 10 })) };
+    options[key] = { center: points[key], affected: hits.map(({ token, meters }) => ({ id: token.id, name: token.visible === false && playerRole !== "GM" ? "Hidden character" : getCharacterName(token), meters: Math.round(meters * 10) / 10, factor: blastFactor(meters, item.blastRadius) })) };
   }
   return { sourceId, itemId, itemName: item.name, radius: item.blastRadius, distance: Math.round(distance * 10) / 10, proposed: resolution.landing, crit: resolution.crit, noDodge: resolution.noDodge,
     rolled: check.mode !== "none", success: check.success, rolls: checkStagesText(check), options };
 }
 
 // Torso damage (special/equipment aware, like a normal hit) and the item's effect.
-function applyGrenadeBlast(data, item, avoided) {
+function applyGrenadeBlast(data, item, factor) {
   const notes = [];
   if (item.blastDamage > 0) {
     const part = data.body?.Torso;
@@ -4847,7 +4846,7 @@ function applyGrenadeBlast(data, item, avoided) {
     else {
       const special = data.body[SPECIAL_PART_NAME], specialActive = hasConfiguredSpecial(data) && (Number(special?.max) || 0) > 0 && (Number(special?.current) || 0) > 0;
       const armor = effectiveArmor((Number(part.armor) || 0) + (specialActive ? Number(special.armor) || 0 : 0), item.blastPenetration);
-      const damage = blastDamage(item, armor, avoided), before = getNormalizedPartState(part);
+      const damage = blastDamage(item, armor, factor), before = getNormalizedPartState(part);
       const resolved = projectDamageWithSpecialProtection({ specialPart: special ?? null, targetPart: part, damage, targetPartName: "Torso" });
       const projected = resolved.projectedTargetState, equipmentCrit = projected.critApplied || 0;
       if (resolved.specialActive && special) {
@@ -4859,11 +4858,12 @@ function applyGrenadeBlast(data, item, avoided) {
       notes.push(`Torso: ${damage.label.replace(/\.$/, "")}`);
     }
   }
-  if (hasBlastEffect(item)) {
+  const scaled = blastBonuses(item, factor);
+  if (hasBlastEffect({ bonuses: scaled })) {
     data.odyssey.effects ??= [];
     if (data.odyssey.effects.length >= 100) notes.push("too many active effects");
     else {
-      data.odyssey.effects.push({ id: crypto.randomUUID(), name: item.name, bonuses: blastBonuses(item, avoided), ...(item.effectDuration ? { duration: item.effectDuration } : {}) });
+      data.odyssey.effects.push({ id: crypto.randomUUID(), name: item.name, bonuses: scaled, ...(item.effectDuration ? { duration: item.effectDuration } : {}) });
       notes.push(`effect${item.effectDuration ? " · " + item.effectDuration : ""}`);
     }
   }
@@ -4888,7 +4888,8 @@ async function commitGrenadeThrow(prep, { option, avoided = [] } = {}) {
     for (const hit of affected) {
       const token = items.find((t) => t.id === hit.id);
       if (!token) continue;
-      lines.push(`${hit.name} (${hit.meters} m${avoidedIds.has(hit.id) ? ", avoided" : ""}): ${applyGrenadeBlast(trackers.get(hit.id), item, avoidedIds.has(hit.id))}`);
+      const factor = (Number(hit.factor) || 1) * (avoidedIds.has(hit.id) ? 0.5 : 1);
+      lines.push(`${hit.name} (${hit.meters} m · ${Math.round(factor * 100)}%${avoidedIds.has(hit.id) ? ", avoided" : ""}): ${applyGrenadeBlast(trackers.get(hit.id), item, factor)}`);
     }
     item.quantity -= 1;
     itemName = item.name; actorName = getCharacterName(source);

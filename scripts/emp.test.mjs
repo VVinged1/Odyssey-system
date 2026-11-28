@@ -28,7 +28,7 @@ test('Protection roll 95+ always resists; 5 or less always costs at least 2 crit
 test('Module durability: armor and shields use criticalMax/criticalDamage, everything else its own durability',()=>{
   assert.deepEqual(moduleHp({kind:'armor',criticalMax:5,criticalDamage:2,hp:1,hpDamage:1}),{max:5,damage:2});
   assert.deepEqual(moduleHp({kind:'shield',criticalMax:3}),{max:3,damage:0});
-  assert.deepEqual(moduleHp({kind:'implant',hp:2,hpDamage:1,criticalMax:9}),{max:2,damage:1});// an implant's criticalMax is its body-part HP bonus, not durability
+  assert.deepEqual(moduleHp({kind:'implant',hp:2,hpDamage:1,criticalMax:9}),{max:2,damage:1});// an implant's criticalMax is its body-part critical durability bonus, not its own durability
   assert.deepEqual(moduleHp({hp:1}),{max:1,damage:0});assert.deepEqual(moduleHp(undefined),{max:0,damage:0});
 });
 const character=()=>({empShield:10,

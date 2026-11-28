@@ -274,6 +274,20 @@ function sanitizeDebugEntries(raw) {
     .slice(0, DEBUG_ENTRY_LIMIT);
 }
 
+// Room metadata is limited to 16 KB. Long entries (e.g. a grenade with many targets) must not make
+// the write fail, which would also block every later entry: keep the newest ones that fit, and
+// shorten a single oversized entry instead of losing it.
+const ROOM_LOG_BUDGET = 16000;
+function fitDebugEntriesToRoom(entries, metadata) {
+  const rows = [...entries], bytes = () => new TextEncoder().encode(JSON.stringify({ ...metadata, [DEBUG_LOG_KEY]: rows })).length;
+  while (rows.length > 1 && bytes() > ROOM_LOG_BUDGET) rows.pop();
+  while (rows.length === 1 && bytes() > ROOM_LOG_BUDGET && rows[0].body.length > 200) {
+    const over = bytes() - ROOM_LOG_BUDGET;
+    rows[0] = { ...rows[0], body: rows[0].body.slice(0, Math.max(100, rows[0].body.length - over - 40)).replace(/\n?[^\n]*$/, "") + "\n… (shortened to fit the room log)" };
+  }
+  return rows;
+}
+
 function mergeDebugEntries(...entryGroups) {
   const merged = new Map();
 
@@ -687,7 +701,7 @@ async function pushDebugEntry(title, body, kind = "info") {
 
   if (playerRole === "GM") {
     await OBR.room.setMetadata({
-      [DEBUG_LOG_KEY]: nextEntries,
+      [DEBUG_LOG_KEY]: fitDebugEntriesToRoom(nextEntries, metadata),
     });
   }
 }
@@ -4866,15 +4880,15 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
 
 // Torso damage (special/equipment aware, like a normal hit) and the item's effect.
 // Returns everything the public log needs for this target.
-function applyGrenadeBlast(data, item, factor) {
-  const info = { factor, damage: null, effect: null };
+function applyGrenadeBlast(data, item, factor, damageBoost = 1) {
+  const info = { factor, damageBoost, damage: null, effect: null };
   if (item.blastDamage > 0) {
     const part = data.body?.Torso;
     if (!part) info.damage = { missing: true };
     else {
       const special = data.body[SPECIAL_PART_NAME], specialActive = hasConfiguredSpecial(data) && (Number(special?.max) || 0) > 0 && (Number(special?.current) || 0) > 0;
       const baseArmor = (Number(part.armor) || 0) + (specialActive ? Number(special.armor) || 0 : 0), armor = effectiveArmor(baseArmor, item.blastPenetration);
-      const scaled = Math.floor(item.blastDamage * factor), damage = blastDamage(item, armor, factor), before = getNormalizedPartState(part);
+      const scaled = Math.floor(item.blastDamage * factor * damageBoost), damage = blastDamage(item, armor, factor * damageBoost), before = getNormalizedPartState(part);
       const specialBefore = specialActive ? Number(special.current) || 0 : null;
       const resolved = projectDamageWithSpecialProtection({ specialPart: special ?? null, targetPart: part, damage, targetPartName: "Torso" });
       const projected = resolved.projectedTargetState, equipmentCrit = projected.critApplied || 0;
@@ -4919,7 +4933,7 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
   const throwTable = formatTextTable(["Throw", "Value"], [
     ["Thrower", actorName], ["Grenade", item.name], ["Distance to aim", `${prep.distance} m`],
     ...(stages.length ? stages : [["Check", "none (no use skill): lands on target"]]),
-    ["Rolled result", where[prep.proposed] + (prep.crit === "success" ? " · critical success" : prep.crit === "failure" ? " · critical failure" : "")],
+    ["Rolled result", where[prep.proposed] + (prep.crit === "success" ? " · critical success: damage x2" : prep.crit === "failure" ? " · critical failure" : "")],
     ...(overridden ? [["GM override", where[key]]] : []),
   ]);
   const blastRows = [["Blast radius", `${item.blastRadius} m (100% to ${Math.round(item.blastRadius / 3 * 10) / 10} m, 50% to ${Math.round(item.blastRadius * 2 / 3 * 10) / 10} m, 25% to ${item.blastRadius} m)`],
@@ -4930,7 +4944,7 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
   const targetRows = hits.flatMap(({ hit, info }) => {
     const d = info.damage;
     return [[hit.name, `${hit.meters} m`, `${Math.round(info.factor * 100)}%`,
-      d?.missing ? "no Torso" : d ? `armor ${d.baseArmor} - AP ${d.penetration} = ${d.armor}; damage ${d.base} x ${Math.round(info.factor * 100)}% = ${d.scaled}; margin ${d.diff}` : "no damage",
+      d?.missing ? "no Torso" : d ? `armor ${d.baseArmor} - AP ${d.penetration} = ${d.armor}; damage ${d.base} x ${Math.round(info.factor * 100)}%${info.damageBoost > 1 ? ` x${info.damageBoost} (critical success)` : ""} = ${d.scaled}; margin ${d.diff}` : "no damage",
       d?.missing ? "-" : d ? `${d.label} Applied: ${d.applied}` : "-",
       d?.missing ? "-" : d ? `${woundState(d.before)} -> ${woundState(d.after)}${d.specialBefore != null ? `; special HP ${d.specialBefore} -> ${d.specialAfter}` : ""}` : "-",
       info.effect?.bonuses ? `${bonusLine(info.effect.bonuses)}${info.effect.duration ? " · " + info.effect.duration : ""}` : info.effect?.skipped || "-"]];
@@ -4957,7 +4971,7 @@ async function commitGrenadeThrow(prep, { option } = {}) {
     for (const entry of affected) {
       const token = items.find((t) => t.id === entry.id);
       if (!token) continue;
-      const hit = entry, data = trackers.get(entry.id), info = applyGrenadeBlast(data, item, Number(entry.factor) || 1);
+      const hit = entry, data = trackers.get(entry.id), info = applyGrenadeBlast(data, item, Number(entry.factor) || 1, prep.crit === "success" ? 2 : 1);
       hits.push({ hit, info });
       if (token.id !== source.id) { // targets keep a short record of what hit them, like after an attack
         data.lastRoll = { eventId: 0, actorName: getCharacterName(source), summary: `${item.name}: ${grenadeTargetSummary(hit, info)}`, outcome: "item-use", total: 0, targetPart: "Torso", timestamp: stamp, source: "owlbear-extension" };
@@ -5792,9 +5806,9 @@ OBR.onReady(async () => {
       renderDebugConsole();
 
       if (playerRole === "GM") {
-        void OBR.room.setMetadata({
-          [DEBUG_LOG_KEY]: nextEntries,
-        }).catch((error) => {
+        void OBR.room.getMetadata().then((metadata) => OBR.room.setMetadata({
+          [DEBUG_LOG_KEY]: fitDebugEntriesToRoom(nextEntries, metadata),
+        })).catch((error) => {
           console.warn("[Body HP] Unable to persist broadcast debug entry", error);
         });
       }

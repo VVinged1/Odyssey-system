@@ -33,7 +33,7 @@ function grenadeDialog(prep, gm, host) {
   const keys = [...new Set([prep.proposed, ...Object.keys(prep.options), 'dud'])];
   const dialog = document.createElement('dialog'); dialog.className = 'od-dialog od-grenade-dialog';
   let key = prep.proposed;
-  const outcome = (prep.crit === 'success' ? '🎯 Critical success. ' : prep.crit === 'failure' ? '💀 Critical failure. ' : '') + (prep.rolled ? (prep.success ? 'Throw succeeded.' : 'Throw failed.') : 'No throw check.');
+  const outcome = (prep.crit === 'success' ? '🎯 Critical success: damage ×2. ' : prep.crit === 'failure' ? '💀 Critical failure. ' : '') + (prep.rolled ? (prep.success ? 'Throw succeeded.' : 'Throw failed.') : 'No throw check.');
   const draw = () => {
     const chosen = key === 'dud' ? null : prep.options[key], list = chosen?.affected || [];
     dialog.innerHTML = '<form><h2>Throw ' + esc(prep.itemName) + '</h2>'
@@ -41,7 +41,7 @@ function grenadeDialog(prep, gm, host) {
       + (prep.rolls ? '<p class="cp-muted">' + esc(prep.rolls) + '</p>' : '')
       + (gm ? '<label>Detonation<select name="option">' + keys.map(k => '<option value="' + k + '" ' + (k === key ? 'selected' : '') + '>' + esc(labels[k]) + (k === prep.proposed ? ' · rolled' : '') + '</option>').join('') + '</select></label>' : '<p>' + esc(labels[key]) + '.</p>')
       + '<div class="cp-section-title">' + (list.length ? 'In the blast' : 'Nobody is in the blast') + '</div>'
-      + list.map(a => '<div class="od-hit"><b>' + esc(a.name) + '</b><span class="cp-muted">' + a.meters + ' m · ' + Math.round((a.factor || 1) * 100) + '% of damage and effect</span></div>').join('')
+      + list.map(a => '<div class="od-hit"><b>' + esc(a.name) + '</b><span class="cp-muted">' + a.meters + ' m · ' + Math.round((a.factor || 1) * 100) + '% of damage and effect' + (prep.crit === 'success' ? ' · damage ×2' : '') + '</span></div>').join('')
       + '<div class="cp-row"><button type="submit">Detonate</button><button type="button" class="secondary" data-cancel>Cancel</button></div></form>';
     void host.showBlast(chosen?.center, prep.radius);
   };

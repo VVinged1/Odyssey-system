@@ -7448,10 +7448,10 @@ function grenadeDialog(prep, gm, host) {
   const dialog = document.createElement("dialog");
   dialog.className = "od-dialog od-grenade-dialog";
   let key = prep.proposed;
-  const outcome = (prep.crit === "success" ? "\u{1F3AF} Critical success. " : prep.crit === "failure" ? "\u{1F480} Critical failure. " : "") + (prep.rolled ? prep.success ? "Throw succeeded." : "Throw failed." : "No throw check.");
+  const outcome = (prep.crit === "success" ? "\u{1F3AF} Critical success: damage \xD72. " : prep.crit === "failure" ? "\u{1F480} Critical failure. " : "") + (prep.rolled ? prep.success ? "Throw succeeded." : "Throw failed." : "No throw check.");
   const draw = () => {
     const chosen = key === "dud" ? null : prep.options[key], list = chosen?.affected || [];
-    dialog.innerHTML = "<form><h2>Throw " + esc2(prep.itemName) + "</h2><p>" + esc2(outcome) + " Distance " + prep.distance + " m \xB7 blast " + prep.radius + " m.</p>" + (prep.rolls ? '<p class="cp-muted">' + esc2(prep.rolls) + "</p>" : "") + (gm ? '<label>Detonation<select name="option">' + keys.map((k) => '<option value="' + k + '" ' + (k === key ? "selected" : "") + ">" + esc2(labels[k]) + (k === prep.proposed ? " \xB7 rolled" : "") + "</option>").join("") + "</select></label>" : "<p>" + esc2(labels[key]) + ".</p>") + '<div class="cp-section-title">' + (list.length ? "In the blast" : "Nobody is in the blast") + "</div>" + list.map((a) => '<div class="od-hit"><b>' + esc2(a.name) + '</b><span class="cp-muted">' + a.meters + " m \xB7 " + Math.round((a.factor || 1) * 100) + "% of damage and effect</span></div>").join("") + '<div class="cp-row"><button type="submit">Detonate</button><button type="button" class="secondary" data-cancel>Cancel</button></div></form>';
+    dialog.innerHTML = "<form><h2>Throw " + esc2(prep.itemName) + "</h2><p>" + esc2(outcome) + " Distance " + prep.distance + " m \xB7 blast " + prep.radius + " m.</p>" + (prep.rolls ? '<p class="cp-muted">' + esc2(prep.rolls) + "</p>" : "") + (gm ? '<label>Detonation<select name="option">' + keys.map((k) => '<option value="' + k + '" ' + (k === key ? "selected" : "") + ">" + esc2(labels[k]) + (k === prep.proposed ? " \xB7 rolled" : "") + "</option>").join("") + "</select></label>" : "<p>" + esc2(labels[key]) + ".</p>") + '<div class="cp-section-title">' + (list.length ? "In the blast" : "Nobody is in the blast") + "</div>" + list.map((a) => '<div class="od-hit"><b>' + esc2(a.name) + '</b><span class="cp-muted">' + a.meters + " m \xB7 " + Math.round((a.factor || 1) * 100) + "% of damage and effect" + (prep.crit === "success" ? " \xB7 damage \xD72" : "") + "</span></div>").join("") + '<div class="cp-row"><button type="submit">Detonate</button><button type="button" class="secondary" data-cancel>Cancel</button></div></form>';
     void host.showBlast(chosen?.center, prep.radius);
   };
   return new Promise((resolve) => {
@@ -8331,6 +8331,16 @@ function sanitizeDebugEntries(raw) {
     timestamp: String(entry.timestamp ?? "")
   })).slice(0, DEBUG_ENTRY_LIMIT);
 }
+var ROOM_LOG_BUDGET = 16e3;
+function fitDebugEntriesToRoom(entries, metadata) {
+  const rows2 = [...entries], bytes = () => new TextEncoder().encode(JSON.stringify({ ...metadata, [DEBUG_LOG_KEY]: rows2 })).length;
+  while (rows2.length > 1 && bytes() > ROOM_LOG_BUDGET) rows2.pop();
+  while (rows2.length === 1 && bytes() > ROOM_LOG_BUDGET && rows2[0].body.length > 200) {
+    const over = bytes() - ROOM_LOG_BUDGET;
+    rows2[0] = { ...rows2[0], body: rows2[0].body.slice(0, Math.max(100, rows2[0].body.length - over - 40)).replace(/\n?[^\n]*$/, "") + "\n\u2026 (shortened to fit the room log)" };
+  }
+  return rows2;
+}
 function mergeDebugEntries(...entryGroups) {
   const merged = /* @__PURE__ */ new Map();
   for (const group of entryGroups) {
@@ -8633,7 +8643,7 @@ async function pushDebugEntry(title, body, kind = "info") {
   );
   if (playerRole === "GM") {
     await lib_default.room.setMetadata({
-      [DEBUG_LOG_KEY]: nextEntries
+      [DEBUG_LOG_KEY]: fitDebugEntriesToRoom(nextEntries, metadata)
     });
   }
 }
@@ -11432,16 +11442,16 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
     options
   };
 }
-function applyGrenadeBlast(data, item, factor) {
+function applyGrenadeBlast(data, item, factor, damageBoost = 1) {
   var _a;
-  const info = { factor, damage: null, effect: null };
+  const info = { factor, damageBoost, damage: null, effect: null };
   if (item.blastDamage > 0) {
     const part = data.body?.Torso;
     if (!part) info.damage = { missing: true };
     else {
       const special = data.body[SPECIAL_PART_NAME], specialActive = hasConfiguredSpecial(data) && (Number(special?.max) || 0) > 0 && (Number(special?.current) || 0) > 0;
       const baseArmor = (Number(part.armor) || 0) + (specialActive ? Number(special.armor) || 0 : 0), armor = effectiveArmor(baseArmor, item.blastPenetration);
-      const scaled = Math.floor(item.blastDamage * factor), damage = blastDamage(item, armor, factor), before = getNormalizedPartState(part);
+      const scaled = Math.floor(item.blastDamage * factor * damageBoost), damage = blastDamage(item, armor, factor * damageBoost), before = getNormalizedPartState(part);
       const specialBefore = specialActive ? Number(special.current) || 0 : null;
       const resolved = projectDamageWithSpecialProtection({ specialPart: special ?? null, targetPart: part, damage, targetPartName: "Torso" });
       const projected = resolved.projectedTargetState, equipmentCrit = projected.critApplied || 0;
@@ -11502,7 +11512,7 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
     ["Grenade", item.name],
     ["Distance to aim", `${prep.distance} m`],
     ...stages.length ? stages : [["Check", "none (no use skill): lands on target"]],
-    ["Rolled result", where[prep.proposed] + (prep.crit === "success" ? " \xB7 critical success" : prep.crit === "failure" ? " \xB7 critical failure" : "")],
+    ["Rolled result", where[prep.proposed] + (prep.crit === "success" ? " \xB7 critical success: damage x2" : prep.crit === "failure" ? " \xB7 critical failure" : "")],
     ...overridden ? [["GM override", where[key]]] : []
   ]);
   const blastRows = [
@@ -11518,7 +11528,7 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
       hit.name,
       `${hit.meters} m`,
       `${Math.round(info.factor * 100)}%`,
-      d?.missing ? "no Torso" : d ? `armor ${d.baseArmor} - AP ${d.penetration} = ${d.armor}; damage ${d.base} x ${Math.round(info.factor * 100)}% = ${d.scaled}; margin ${d.diff}` : "no damage",
+      d?.missing ? "no Torso" : d ? `armor ${d.baseArmor} - AP ${d.penetration} = ${d.armor}; damage ${d.base} x ${Math.round(info.factor * 100)}%${info.damageBoost > 1 ? ` x${info.damageBoost} (critical success)` : ""} = ${d.scaled}; margin ${d.diff}` : "no damage",
       d?.missing ? "-" : d ? `${d.label} Applied: ${d.applied}` : "-",
       d?.missing ? "-" : d ? `${woundState(d.before)} -> ${woundState(d.after)}${d.specialBefore != null ? `; special HP ${d.specialBefore} -> ${d.specialAfter}` : ""}` : "-",
       info.effect?.bonuses ? `${bonusLine(info.effect.bonuses)}${info.effect.duration ? " \xB7 " + info.effect.duration : ""}` : info.effect?.skipped || "-"
@@ -11544,7 +11554,7 @@ async function commitGrenadeThrow(prep, { option } = {}) {
     for (const entry of affected) {
       const token = items.find((t) => t.id === entry.id);
       if (!token) continue;
-      const hit = entry, data = trackers.get(entry.id), info = applyGrenadeBlast(data, item, Number(entry.factor) || 1);
+      const hit = entry, data = trackers.get(entry.id), info = applyGrenadeBlast(data, item, Number(entry.factor) || 1, prep.crit === "success" ? 2 : 1);
       hits.push({ hit, info });
       if (token.id !== source.id) {
         data.lastRoll = { eventId: 0, actorName: getCharacterName(source), summary: `${item.name}: ${grenadeTargetSummary(hit, info)}`, outcome: "item-use", total: 0, targetPart: "Torso", timestamp: stamp, source: "owlbear-extension" };
@@ -12380,9 +12390,9 @@ lib_default.onReady(async () => {
       debugEntries = nextEntries;
       renderDebugConsole();
       if (playerRole === "GM") {
-        void lib_default.room.setMetadata({
-          [DEBUG_LOG_KEY]: nextEntries
-        }).catch((error) => {
+        void lib_default.room.getMetadata().then((metadata) => lib_default.room.setMetadata({
+          [DEBUG_LOG_KEY]: fitDebugEntriesToRoom(nextEntries, metadata)
+        })).catch((error) => {
           console.warn("[Body HP] Unable to persist broadcast debug entry", error);
         });
       }

@@ -110,4 +110,12 @@ await (async()=>{
   const hits=await blastTargets({x:0,y:0},tokens,5,async(_,t)=>t.d);
   assert.deepEqual(hits.map(h=>h.token.id),['a','b','c']);n++;console.log('PASS Everyone within the radius is hit, boundary included, nearest first');
 })();
+test('Smoke & Spectre doors: doorOpen=true opens a door that still says blocking=true; closed doors and windows keep their rules',()=>{
+  const line=meta=>({type:'CURVE',metadata:Object.fromEntries(Object.entries({isVisionLine:true,...meta}).map(([k,v])=>['com.battle-system.smoke/'+k,v])),points:[{x:0,y:-50},{x:0,y:50}],position:{x:0,y:0},rotation:0,scale:{x:1,y:1}});
+  const blocks=item=>lineBlocked({x:-20,y:0},{x:20,y:0},wallSegments([item]));
+  assert.equal(blocks(line({blocking:true,isDoor:true,doorOpen:true})),false);
+  assert.equal(blocks(line({blocking:true,isDoor:true,doorOpen:false})),true);
+  assert.equal(blocks(line({blocking:true,isDoor:true})),true);
+  assert.equal(blocks(line({blocking:false,isDoor:true})),false);
+});
 console.log(n+' grenade cases passed.');

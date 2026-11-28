@@ -6405,7 +6405,7 @@ function wallKind(item) {
   if (item?.type === "WALL") return item.blocking === false ? "open" : "wall";
   const meta = item?.metadata;
   if (item?.type === "CURVE" && meta?.[SMOKE + "isVisionLine"] === true) {
-    if (meta[SMOKE + "blocking"] === false) return "open";
+    if (meta[SMOKE + "blocking"] === false || meta[SMOKE + "doorOpen"] === true) return "open";
     if (meta[SMOKE + "isWindow"] === true && !SMOKE_WINDOWS_BLOCK) return "window";
     return meta[SMOKE + "isDoor"] === true ? "door" : "smoke";
   }

@@ -89,7 +89,7 @@ export async function blastTargets(center, tokens, radiusMeters, measure) {
 // Two sources are understood:
 //  * Owlbear's own WALL items (a polyline of points, `blocking` on/off);
 //  * Smoke & Spectre vision lines: CURVE items with the metadata flag `.../isVisionLine`. They block
-//    unless `.../blocking` is false (an open door). Doors follow that flag. Windows (`.../isWindow`)
+//    unless `.../blocking` is false or `.../doorOpen` is true (an open door). Doors follow that flag. Windows (`.../isWindow`)
 //    are see-through, so a blast passes them: change SMOKE_WINDOWS_BLOCK to treat them as walls.
 // One-sided walls block from both sides: the side they face is not exposed to extensions.
 const SMOKE = 'com.battle-system.smoke/';
@@ -98,7 +98,7 @@ function wallKind(item) {
   if (item?.type === 'WALL') return item.blocking === false ? 'open' : 'wall';
   const meta = item?.metadata;
   if ((item?.type === 'CURVE') && meta?.[SMOKE + 'isVisionLine'] === true) {
-    if (meta[SMOKE + 'blocking'] === false) return 'open';
+    if (meta[SMOKE + 'blocking'] === false || meta[SMOKE + 'doorOpen'] === true) return 'open'; // an opened door keeps blocking=true; its state is doorOpen
     if (meta[SMOKE + 'isWindow'] === true && !SMOKE_WINDOWS_BLOCK) return 'window';
     return meta[SMOKE + 'isDoor'] === true ? 'door' : 'smoke';
   }

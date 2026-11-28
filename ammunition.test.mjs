@@ -54,6 +54,8 @@ for (const category of ["","smg"]) for (const manualDefense of [false, true]) {
     structuredClone, rangeAdjustment, targetDistance:{measure:async()=>({meters:distanceValue,label:"90 m"})}, activeTokenId: token.id, playerName: "Player", SPECIAL_PART_NAME: "Special", PARRY_SKILL_NAME: "Parry",
     getCharacterById: (id) => id === token.id ? token : target,
     canUseToken: () => true, isEditable: () => true,
+    // walls: an empty scene, so attacks are never interrupted here (see scripts/attackWalls.browser.test.mjs)
+    OBR: { scene: { items: { getItems: async () => [] } } }, wallSegments: () => [], lineBlocked: () => false, tokenCenter: async () => ({ x: 0, y: 0 }), formDialog: async () => true, playerRole: "GM",
     getOdysseyData: () => state.odyssey,
     getTrackerData: () => ({ body: { Torso: { armor: 10, current: 5 } } }),
     getActionFieldValue: (selector) => {

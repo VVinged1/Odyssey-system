@@ -8862,7 +8862,8 @@ function formatAttackDebug({
   beforeSerious,
   afterSerious,
   critApplied,
-  damageAppliedLabel
+  damageAppliedLabel,
+  wallNote
 }) {
   const accuracyTable = formatTextTable(
     ["Side", "Attacking", "Defending"],
@@ -8897,6 +8898,7 @@ function formatAttackDebug({
     ["Auto Target Penalty", automaticTargetPenalty],
     ["Parry Mode", getParryModeLabel(parryMode)],
     ...distance ? [["Target distance", distance.label]] : [],
+    ...wallNote ? [["Wall", wallNote]] : [],
     ["Base Parry", baseTargetParry],
     ["Effective Parry", targetParry],
     ["Armor", targetArmor]
@@ -10966,6 +10968,12 @@ async function performAttack(options = {}) {
     attackPending = false;
   }
 }
+async function attackLineBlocked(attacker, target) {
+  const segments = wallSegments(await lib_default.scene.items.getItems());
+  if (!segments.length) return false;
+  const [from, to] = await Promise.all([tokenCenter(attacker), tokenCenter(target)]);
+  return lineBlocked(from, to, segments);
+}
 async function performAttackOnce({ manualDefense = false } = {}) {
   const attacker = getCharacterById(activeTokenId);
   if (!attacker) {
@@ -10994,6 +11002,19 @@ async function performAttackOnce({ manualDefense = false } = {}) {
   if (target && target.id === attacker.id) {
     setStatus("Attacker and target must be different tokens.", "error");
     return;
+  }
+  let wallNote = "";
+  if (target && await attackLineBlocked(attacker, target)) {
+    if (playerRole !== "GM") {
+      setStatus("The target is behind a wall: the attack is blocked.", "error");
+      return;
+    }
+    const proceed = await formDialog("Target behind a wall", [], { message: "A wall blocks the line between the two tokens. Attack anyway?", submitLabel: "Attack anyway" });
+    if (!proceed) {
+      setStatus("Attack cancelled: the target is behind a wall.", "info");
+      return;
+    }
+    wallNote = "GM attacked through a wall";
   }
   const attackerOdyssey = getOdysseyData2(attacker);
   const targetData = target ? getTrackerData(target) : null;
@@ -11229,7 +11250,8 @@ async function performAttackOnce({ manualDefense = false } = {}) {
       beforeSerious,
       afterSerious,
       critApplied: projectedPartState.critApplied ?? 0,
-      damageAppliedLabel: specialResolution.damageAppliedLabel
+      damageAppliedLabel: specialResolution.damageAppliedLabel,
+      wallNote
     }),
     result.hit ? "success" : "info"
   );

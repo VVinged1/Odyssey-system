@@ -18,16 +18,16 @@ So a frag grenade is "damage", a flashbang is "Endurance/Reaction/Perception pen
    | up to 5 m | none (0): only a critical failure can go wrong |
    | over 5 up to 15 m | d100 |
    | over 15 m | d100 + 1 for every full metre past 15 (19 m → +4) |
-   Ties fail. Criticals are the usual ones: roll ≥95 critical success (lands exactly, nobody can avoid it), roll ≤5 critical failure (drops at the thrower's feet). A plain failure **scatters** the grenade 1–3 m in a random direction.
+   Ties fail. Criticals are the usual ones: roll ≥95 critical success (lands exactly; only marked in the log), roll ≤5 critical failure (drops at the thrower's feet). A plain failure **scatters** the grenade 1–3 m in a random direction.
 3. A preview shows the blast circle on the map and everyone inside the radius (centre-to-centre distance and damage share; hidden characters included, players see "Hidden character"). Nothing is spent until **Detonate**; Cancel spends nothing.
-4. The GM can override the detonation point (aimed spot / scattered landing / thrower's feet / dud) and tick **avoided** per target (Reaction, at the GM's discretion): halves damage and effect again. Players' throws apply without avoidance; the GM can fix results by hand.
+4. The GM can override the detonation point (aimed spot / scattered landing / thrower's feet / dud). There is no per-target avoidance: everyone in the radius is hit according to their ring.
 5. One grenade is spent and everyone hit is written in a single update.
 
 ## Damage
-Automatic hit on the **Torso**. Damage and effect fall off from the centre in three equal rings of the radius: **100%** in the inner third, **50%** in the middle third, **25%** in the outer third (boundaries count as the inner ring); an avoided hit halves it again. The scaled damage (rounded down) is the margin over armor (armor reduced by penetration), using the same thresholds as weapon damage: >0 minor, ≥6 serious, ≥31 critical (1 Crit per started 30). Special protection and worn equipment absorb as for a normal hit. Effect values are scaled the same way, rounding toward zero (a small penalty can vanish at the edge).
+Automatic hit on the **Torso**. Damage and effect fall off from the centre in three equal rings of the radius: **100%** in the inner third, **50%** in the middle third, **25%** in the outer third (boundaries count as the inner ring). The scaled damage (rounded down) is the margin over armor (armor reduced by penetration), using the same thresholds as weapon damage: >0 minor, ≥6 serious, ≥31 critical (1 Crit per started 30). Special protection and worn equipment absorb as for a normal hit. Effect values are scaled the same way, rounding toward zero (a small penalty can vanish at the edge).
 
 ## Public log
-Every throw writes one entry to the combat log with: thrower, grenade, distance, each roll (characteristic d20 and the d100 + skill×10 against the difficulty band), the rolled landing and any GM override, the blast radius with its 100/50/25 ring limits, damage/penetration/effect, and a table per target: distance, ring share (and avoided), armor − penetration, damage × share, margin, wound label and applied damage, Torso HP/minor/serious before → after (special HP too), and the effect with its duration note. Each target also gets a short line in its own roll history.
+Every throw writes one entry to the combat log with: thrower, grenade, distance, each roll (characteristic d20 and the d100 + skill×10 against the difficulty band), the rolled landing and any GM override, the blast radius with its 100/50/25 ring limits, damage/penetration/effect, and a table per target: distance, ring share, armor − penetration, damage × share, margin, wound label and applied damage, Torso HP/minor/serious before → after (special HP too), and the effect with its duration note. Each target also gets a short line in its own roll history.
 
 ## Notes
 - The blast circle is one shape that is moved while aiming; all circle changes are serialized so fast pointer moves cannot leave extra circles.

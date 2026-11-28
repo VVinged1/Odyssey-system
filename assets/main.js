@@ -6022,9 +6022,9 @@ function throwResolution(check) {
   const outcomes = (check?.stages || []).map((stage) => stage.result?.outcome);
   const critFail = outcomes.includes("critical-failure");
   const critSuccess = !critFail && outcomes.at(-1) === "critical-success";
-  if (critFail) return { landing: "thrower", crit: "failure", noDodge: false };
-  if (check?.mode === "none" || critSuccess || check?.success) return { landing: "aimed", crit: critSuccess ? "success" : "", noDodge: critSuccess };
-  return { landing: "scatter", crit: "", noDodge: false };
+  if (critFail) return { landing: "thrower", crit: "failure" };
+  if (check?.mode === "none" || critSuccess || check?.success) return { landing: "aimed", crit: critSuccess ? "success" : "" };
+  return { landing: "scatter", crit: "" };
 }
 function scatterOffset(r1, r2) {
   const angle = r1 * Math.PI * 2, [min, max] = SCATTER_METERS, meters = min + r2 * (max - min);
@@ -7448,10 +7448,10 @@ function grenadeDialog(prep, gm, host) {
   const dialog = document.createElement("dialog");
   dialog.className = "od-dialog od-grenade-dialog";
   let key = prep.proposed;
-  const outcome = (prep.crit === "success" ? "\u{1F3AF} Critical success: no one can avoid it. " : prep.crit === "failure" ? "\u{1F480} Critical failure. " : "") + (prep.rolled ? prep.success ? "Throw succeeded." : "Throw failed." : "No throw check.");
+  const outcome = (prep.crit === "success" ? "\u{1F3AF} Critical success. " : prep.crit === "failure" ? "\u{1F480} Critical failure. " : "") + (prep.rolled ? prep.success ? "Throw succeeded." : "Throw failed." : "No throw check.");
   const draw = () => {
     const chosen = key === "dud" ? null : prep.options[key], list = chosen?.affected || [];
-    dialog.innerHTML = "<form><h2>Throw " + esc2(prep.itemName) + "</h2><p>" + esc2(outcome) + " Distance " + prep.distance + " m \xB7 blast " + prep.radius + " m.</p>" + (prep.rolls ? '<p class="cp-muted">' + esc2(prep.rolls) + "</p>" : "") + (gm ? '<label>Detonation<select name="option">' + keys.map((k) => '<option value="' + k + '" ' + (k === key ? "selected" : "") + ">" + esc2(labels[k]) + (k === prep.proposed ? " \xB7 rolled" : "") + "</option>").join("") + "</select></label>" : "<p>" + esc2(labels[key]) + ".</p>") + '<div class="cp-section-title">' + (list.length ? "In the blast" : "Nobody is in the blast") + "</div>" + list.map((a) => '<label class="od-avoid"><input type="checkbox" name="avoid" value="' + esc2(a.id) + '" ' + (!gm || prep.noDodge ? "disabled" : "") + "><span><b>" + esc2(a.name) + '</b><br><span class="cp-muted">' + a.meters + " m \xB7 " + Math.round((a.factor || 1) * 100) + "%" + (gm && !prep.noDodge ? " \xB7 tick if avoided (halves damage and effect)" : "") + "</span></span></label>").join("") + '<div class="cp-row"><button type="submit">Detonate</button><button type="button" class="secondary" data-cancel>Cancel</button></div></form>';
+    dialog.innerHTML = "<form><h2>Throw " + esc2(prep.itemName) + "</h2><p>" + esc2(outcome) + " Distance " + prep.distance + " m \xB7 blast " + prep.radius + " m.</p>" + (prep.rolls ? '<p class="cp-muted">' + esc2(prep.rolls) + "</p>" : "") + (gm ? '<label>Detonation<select name="option">' + keys.map((k) => '<option value="' + k + '" ' + (k === key ? "selected" : "") + ">" + esc2(labels[k]) + (k === prep.proposed ? " \xB7 rolled" : "") + "</option>").join("") + "</select></label>" : "<p>" + esc2(labels[key]) + ".</p>") + '<div class="cp-section-title">' + (list.length ? "In the blast" : "Nobody is in the blast") + "</div>" + list.map((a) => '<div class="od-hit"><b>' + esc2(a.name) + '</b><span class="cp-muted">' + a.meters + " m \xB7 " + Math.round((a.factor || 1) * 100) + "% of damage and effect</span></div>").join("") + '<div class="cp-row"><button type="submit">Detonate</button><button type="button" class="secondary" data-cancel>Cancel</button></div></form>';
     void host.showBlast(chosen?.center, prep.radius);
   };
   return new Promise((resolve) => {
@@ -7482,7 +7482,7 @@ function grenadeDialog(prep, gm, host) {
     });
     dialog.addEventListener("submit", (e) => {
       e.preventDefault();
-      finish({ option: key, avoided: [...dialog.querySelectorAll('[name="avoid"]:checked')].map((i) => i.value) });
+      finish({ option: key });
     });
     dialog.showModal();
   });
@@ -11424,7 +11424,6 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
     distance: Math.round(distance * 10) / 10,
     proposed: resolution.landing,
     crit: resolution.crit,
-    noDodge: resolution.noDodge,
     rolled: check.mode !== "none",
     success: check.success,
     rolls: checkStagesText(check),
@@ -11493,7 +11492,7 @@ function grenadeTargetSummary(hit, info) {
   else if (info.damage) parts.push(`Torso ${info.damage.label.replace(/\.$/, "")}`);
   if (info.effect?.bonuses) parts.push(`effect ${bonusLine(info.effect.bonuses)}${info.effect.duration ? " \xB7 " + info.effect.duration : ""}`);
   else if (info.effect?.skipped) parts.push(info.effect.skipped);
-  return `${hit.name} (${hit.meters} m \xB7 ${Math.round(info.factor * 100)}%${hit.avoided ? ", avoided" : ""}): ${parts.join("; ") || "no effect"}`;
+  return `${hit.name} (${hit.meters} m \xB7 ${Math.round(info.factor * 100)}%): ${parts.join("; ") || "no effect"}`;
 }
 function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
   const where = { aimed: "on the aimed spot", scatter: "missed, scattered " + prep.scatterMeters + " m from the aim point", thrower: "dropped at the thrower's feet", dud: "dud, no explosion" };
@@ -11503,7 +11502,7 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
     ["Grenade", item.name],
     ["Distance to aim", `${prep.distance} m`],
     ...stages.length ? stages : [["Check", "none (no use skill): lands on target"]],
-    ["Rolled result", where[prep.proposed] + (prep.crit === "success" ? " \xB7 critical success, cannot be avoided" : prep.crit === "failure" ? " \xB7 critical failure" : "")],
+    ["Rolled result", where[prep.proposed] + (prep.crit === "success" ? " \xB7 critical success" : prep.crit === "failure" ? " \xB7 critical failure" : "")],
     ...overridden ? [["GM override", where[key]]] : []
   ]);
   const blastRows = [
@@ -11518,7 +11517,7 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
     return [[
       hit.name,
       `${hit.meters} m`,
-      `${Math.round(info.factor * 100)}%${hit.avoided ? " (avoided, halved)" : ""}`,
+      `${Math.round(info.factor * 100)}%`,
       d?.missing ? "no Torso" : d ? `armor ${d.baseArmor} - AP ${d.penetration} = ${d.armor}; damage ${d.base} x ${Math.round(info.factor * 100)}% = ${d.scaled}; margin ${d.diff}` : "no damage",
       d?.missing ? "-" : d ? `${d.label} Applied: ${d.applied}` : "-",
       d?.missing ? "-" : d ? `${woundState(d.before)} -> ${woundState(d.after)}${d.specialBefore != null ? `; special HP ${d.specialBefore} -> ${d.specialAfter}` : ""}` : "-",
@@ -11528,11 +11527,10 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
   const targets = hits.length ? formatTextTable(["Target", "Distance", "Share", "Calculation", "Damage", "Torso", "Effect"], targetRows) : "Nobody is in the blast.";
   return [`${actorName} throws ${item.name}: ${where[key]}.`, "", throwTable, "", blastTable, "", targets].join("\n");
 }
-async function commitGrenadeThrow(prep, { option, avoided = [] } = {}) {
+async function commitGrenadeThrow(prep, { option } = {}) {
   const gm = playerRole === "GM", key = gm && option ? option : prep.proposed;
   const chosen = key === "dud" ? null : prep.options[key];
   if (key !== "dud" && !chosen) throw new Error("Unknown detonation point.");
-  const avoidedIds = new Set(gm && !prep.noDodge ? avoided : []);
   const affected = chosen?.affected ?? [], ids = [.../* @__PURE__ */ new Set([prep.sourceId, ...affected.map((a) => a.id)])];
   let hits = [], logItem = null, actorName = "";
   await queueTrackerWrite(prep.sourceId, () => lib_default.scene.items.updateItems(ids, (items) => {
@@ -11546,8 +11544,7 @@ async function commitGrenadeThrow(prep, { option, avoided = [] } = {}) {
     for (const entry of affected) {
       const token = items.find((t) => t.id === entry.id);
       if (!token) continue;
-      const wasAvoided = avoidedIds.has(entry.id), factor = (Number(entry.factor) || 1) * (wasAvoided ? 0.5 : 1);
-      const hit = { ...entry, avoided: wasAvoided }, data = trackers.get(entry.id), info = applyGrenadeBlast(data, item, factor);
+      const hit = entry, data = trackers.get(entry.id), info = applyGrenadeBlast(data, item, Number(entry.factor) || 1);
       hits.push({ hit, info });
       if (token.id !== source.id) {
         data.lastRoll = { eventId: 0, actorName: getCharacterName(source), summary: `${item.name}: ${grenadeTargetSummary(hit, info)}`, outcome: "item-use", total: 0, targetPart: "Torso", timestamp: stamp, source: "owlbear-extension" };

@@ -47,9 +47,9 @@ export function throwResolution(check) {
   const outcomes = (check?.stages || []).map(stage => stage.result?.outcome);
   const critFail = outcomes.includes('critical-failure');
   const critSuccess = !critFail && outcomes.at(-1) === 'critical-success';
-  if (critFail) return {landing: 'thrower', crit: 'failure', noDodge: false};
-  if (check?.mode === 'none' || critSuccess || check?.success) return {landing: 'aimed', crit: critSuccess ? 'success' : '', noDodge: critSuccess};
-  return {landing: 'scatter', crit: '', noDodge: false};
+  if (critFail) return {landing: 'thrower', crit: 'failure'};
+  if (check?.mode === 'none' || critSuccess || check?.success) return {landing: 'aimed', crit: critSuccess ? 'success' : ''};
+  return {landing: 'scatter', crit: ''};
 }
 // Deterministic helper: r1,r2 in [0,1) → offset in metres.
 export function scatterOffset(r1, r2) {
@@ -61,7 +61,7 @@ export function blastFactor(meters, radius) {
   const share = radius > 0 ? meters / radius : 1;
   return (BLAST_ZONES.find(([limit]) => share <= limit + 1e-9) || BLAST_ZONES.at(-1))[1];
 }
-// Damage is automatic: the grenade's damage (× zone factor, × ½ when avoided) is the margin
+// Damage is automatic: the grenade's damage (× zone factor) is the margin
 // over armor (armor already reduced by penetration).
 export function blastDamage(item, armor, factor = 1) {
   const damage = Math.floor(Math.max(0, Number(item.blastDamage) || 0) * factor);

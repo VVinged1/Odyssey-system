@@ -36,11 +36,11 @@ test('Throw check pipeline: no skill = no roll; unknown skill = characteristic f
   rolled=[];r=run('Alchemy',{attribute:'Reaction',char:{outcome:'failure'}});assert.equal(r.success,false);assert.equal(rolled.length,0);assert.equal(r.stages.length,1);// failed characteristic: no throw roll
   r=run('Alchemy',{attribute:'Reaction',throwRolls:[.495,.0]});assert.deepEqual([rolled.at(-1),r.stages.map(s=>s.kind)],[0,['attribute','random']]);
 });
-test('Landing: success on target, failure scatters, critical failure at the thrower, critical success unavoidable',()=>{
-  assert.deepEqual(throwResolution(check(true,'success')),{landing:'aimed',crit:'',noDodge:false});assert.equal(throwResolution(check(false,'failure')).landing,'scatter');
+test('Landing: success on target, failure scatters, critical failure at the thrower, critical success is noted',()=>{
+  assert.deepEqual(throwResolution(check(true,'success')),{landing:'aimed',crit:''});assert.equal(throwResolution(check(false,'failure')).landing,'scatter');
   assert.equal(throwResolution(check(false,'critical-failure')).landing,'thrower');assert.equal(throwResolution(check(false,'success','critical-failure')).landing,'thrower');// attribute passed, throw critically failed
-  assert.deepEqual(throwResolution(check(true,'critical-success')),{landing:'aimed',crit:'success',noDodge:true});
-  assert.deepEqual(throwResolution({mode:'none',success:true,stages:[]}),{landing:'aimed',crit:'',noDodge:false});
+  assert.deepEqual(throwResolution(check(true,'critical-success')),{landing:'aimed',crit:'success'});
+  assert.deepEqual(throwResolution({mode:'none',success:true,stages:[]}),{landing:'aimed',crit:''});
 });
 test('Scatter offset stays within the configured distance band',()=>{
   const [min,max]=SCATTER_METERS;for(const [a,b] of [[0,0],[.25,.5],[.99,.999],[.5,1-1e-9]]){const o=scatterOffset(a,b);assert.ok(o.meters>=min&&o.meters<=max);assert.ok(Math.abs(Math.hypot(o.dx,o.dy)-o.meters)<1e-9);}
@@ -49,7 +49,7 @@ test('Zones: 100% in the inner third of the radius, 50% in the middle, 25% in th
   const f=(m,r)=>blastFactor(m,r);
   assert.deepEqual([0,1,2,2.01,4,4.01,6].map(m=>f(m,6)),[1,1,1,.5,.5,.25,.25]);assert.deepEqual([1.5,1.51,3,3.01,4.5].map(m=>f(m,4.5)),[1,.5,.5,.25,.25]);assert.equal(f(0,0),.25);
 });
-test('Blast damage: zone factor, avoided halves again, margin over armor',()=>{
+test('Blast damage: zone factor and margin over armor',()=>{
   const item={blastDamage:40};
   assert.equal(blastDamage(item,6,1).crit,1);// 34
   assert.equal(blastDamage(item,6,.5).serious,1);// 20-6

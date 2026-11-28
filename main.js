@@ -4860,7 +4860,7 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
     const hits = await blastTargets(points[key], tokens, item.blastRadius, async (point, token) => measure(point, await tokenCenter(token)));
     options[key] = { center: points[key], affected: hits.map(({ token, meters }) => ({ id: token.id, name: token.visible === false && playerRole !== "GM" ? "Hidden character" : getCharacterName(token), meters: Math.round(meters * 10) / 10, factor: blastFactor(meters, item.blastRadius) })) };
   }
-  return { sourceId, itemId, itemName: item.name, radius: item.blastRadius, distance: Math.round(distance * 10) / 10, proposed: resolution.landing, crit: resolution.crit, noDodge: resolution.noDodge,
+  return { sourceId, itemId, itemName: item.name, radius: item.blastRadius, distance: Math.round(distance * 10) / 10, proposed: resolution.landing, crit: resolution.crit,
     rolled: check.mode !== "none", success: check.success, rolls: checkStagesText(check), stages: structuredClone(check.stages), scatterMeters: Math.round(offset.meters * 10) / 10, options };
 }
 
@@ -4908,7 +4908,7 @@ function grenadeTargetSummary(hit, info) {
   else if (info.damage) parts.push(`Torso ${info.damage.label.replace(/\.$/, "")}`);
   if (info.effect?.bonuses) parts.push(`effect ${bonusLine(info.effect.bonuses)}${info.effect.duration ? " · " + info.effect.duration : ""}`);
   else if (info.effect?.skipped) parts.push(info.effect.skipped);
-  return `${hit.name} (${hit.meters} m · ${Math.round(info.factor * 100)}%${hit.avoided ? ", avoided" : ""}): ${parts.join("; ") || "no effect"}`;
+  return `${hit.name} (${hit.meters} m · ${Math.round(info.factor * 100)}%): ${parts.join("; ") || "no effect"}`;
 }
 // The complete record of a throw for the public combat log.
 function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
@@ -4919,7 +4919,7 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
   const throwTable = formatTextTable(["Throw", "Value"], [
     ["Thrower", actorName], ["Grenade", item.name], ["Distance to aim", `${prep.distance} m`],
     ...(stages.length ? stages : [["Check", "none (no use skill): lands on target"]]),
-    ["Rolled result", where[prep.proposed] + (prep.crit === "success" ? " · critical success, cannot be avoided" : prep.crit === "failure" ? " · critical failure" : "")],
+    ["Rolled result", where[prep.proposed] + (prep.crit === "success" ? " · critical success" : prep.crit === "failure" ? " · critical failure" : "")],
     ...(overridden ? [["GM override", where[key]]] : []),
   ]);
   const blastRows = [["Blast radius", `${item.blastRadius} m (100% to ${Math.round(item.blastRadius / 3 * 10) / 10} m, 50% to ${Math.round(item.blastRadius * 2 / 3 * 10) / 10} m, 25% to ${item.blastRadius} m)`],
@@ -4929,7 +4929,7 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
   const blastTable = formatTextTable(["Blast", "Value"], blastRows);
   const targetRows = hits.flatMap(({ hit, info }) => {
     const d = info.damage;
-    return [[hit.name, `${hit.meters} m`, `${Math.round(info.factor * 100)}%${hit.avoided ? " (avoided, halved)" : ""}`,
+    return [[hit.name, `${hit.meters} m`, `${Math.round(info.factor * 100)}%`,
       d?.missing ? "no Torso" : d ? `armor ${d.baseArmor} - AP ${d.penetration} = ${d.armor}; damage ${d.base} x ${Math.round(info.factor * 100)}% = ${d.scaled}; margin ${d.diff}` : "no damage",
       d?.missing ? "-" : d ? `${d.label} Applied: ${d.applied}` : "-",
       d?.missing ? "-" : d ? `${woundState(d.before)} -> ${woundState(d.after)}${d.specialBefore != null ? `; special HP ${d.specialBefore} -> ${d.specialAfter}` : ""}` : "-",
@@ -4940,11 +4940,10 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
 }
 
 // Spends the grenade and applies the blast to every affected token in one write.
-async function commitGrenadeThrow(prep, { option, avoided = [] } = {}) {
+async function commitGrenadeThrow(prep, { option } = {}) {
   const gm = playerRole === "GM", key = gm && option ? option : prep.proposed;
   const chosen = key === "dud" ? null : prep.options[key];
   if (key !== "dud" && !chosen) throw new Error("Unknown detonation point.");
-  const avoidedIds = new Set(gm && !prep.noDodge ? avoided : []);
   const affected = chosen?.affected ?? [], ids = [...new Set([prep.sourceId, ...affected.map((a) => a.id)])];
   let hits = [], logItem = null, actorName = "";
   await queueTrackerWrite(prep.sourceId, () => OBR.scene.items.updateItems(ids, (items) => {
@@ -4958,8 +4957,7 @@ async function commitGrenadeThrow(prep, { option, avoided = [] } = {}) {
     for (const entry of affected) {
       const token = items.find((t) => t.id === entry.id);
       if (!token) continue;
-      const wasAvoided = avoidedIds.has(entry.id), factor = (Number(entry.factor) || 1) * (wasAvoided ? 0.5 : 1);
-      const hit = { ...entry, avoided: wasAvoided }, data = trackers.get(entry.id), info = applyGrenadeBlast(data, item, factor);
+      const hit = entry, data = trackers.get(entry.id), info = applyGrenadeBlast(data, item, Number(entry.factor) || 1);
       hits.push({ hit, info });
       if (token.id !== source.id) { // targets keep a short record of what hit them, like after an attack
         data.lastRoll = { eventId: 0, actorName: getCharacterName(source), summary: `${item.name}: ${grenadeTargetSummary(hit, info)}`, outcome: "item-use", total: 0, targetPart: "Torso", timestamp: stamp, source: "owlbear-extension" };

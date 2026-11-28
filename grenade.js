@@ -88,18 +88,47 @@ export async function blastTargets(center, tokens, radiusMeters, measure) {
   return hits.sort((a, b) => a.meters - b.meters);
 }
 
-// ---- Walls (Owlbear WALL items: a polyline of points, blocking on/off) -------------------------
-// One-sided walls are treated as blocking from both sides: the side convention is not exposed to us.
+// ---- Walls ------------------------------------------------------------------------------------
+// Two sources are understood:
+//  * Owlbear's own WALL items (a polyline of points, `blocking` on/off);
+//  * Smoke & Spectre vision lines: CURVE items with the metadata flag `.../isVisionLine`. They block
+//    unless `.../blocking` is false (an open door). Doors follow that flag. Windows (`.../isWindow`)
+//    are see-through, so a blast passes them: change SMOKE_WINDOWS_BLOCK to treat them as walls.
+// One-sided walls block from both sides: the side they face is not exposed to extensions.
+const SMOKE = 'com.battle-system.smoke/';
+export const SMOKE_WINDOWS_BLOCK = false;
+function wallKind(item) {
+  if (item?.type === 'WALL') return item.blocking === false ? 'open' : 'wall';
+  const meta = item?.metadata;
+  if ((item?.type === 'CURVE') && meta?.[SMOKE + 'isVisionLine'] === true) {
+    if (meta[SMOKE + 'blocking'] === false) return 'open';
+    if (meta[SMOKE + 'isWindow'] === true && !SMOKE_WINDOWS_BLOCK) return 'window';
+    return meta[SMOKE + 'isDoor'] === true ? 'door' : 'smoke';
+  }
+  return '';
+}
 export function wallSegments(items) {
   const segments = [];
   for (const wall of items || []) {
-    if (wall?.type !== 'WALL' || wall.blocking === false || !Array.isArray(wall.points) || wall.points.length < 2) continue;
+    const kind = wallKind(wall);
+    if (!['wall', 'door', 'smoke'].includes(kind) || !Array.isArray(wall.points) || wall.points.length < 2) continue;
     const rad = (Number(wall.rotation) || 0) * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
     const sx = Number(wall.scale?.x ?? 1), sy = Number(wall.scale?.y ?? 1), ox = Number(wall.position?.x) || 0, oy = Number(wall.position?.y) || 0;
     const world = wall.points.map(p => ({x: ox + p.x * sx * cos - p.y * sy * sin, y: oy + p.x * sx * sin + p.y * sy * cos}));
     for (let i = 1; i < world.length; i++) segments.push([world[i - 1].x, world[i - 1].y, world[i].x, world[i].y]);
+    if (wall.type === 'CURVE' && wall.style?.closed && world.length > 2) segments.push([world.at(-1).x, world.at(-1).y, world[0].x, world[0].y]);
   }
   return segments;
+}
+// Counts for the "Scan walls" report.
+export function wallStats(items) {
+  const stats = {native: 0, nativeOpen: 0, smoke: 0, smokeDoors: 0, smokeOpen: 0, smokeWindows: 0};
+  for (const item of items || []) {
+    const kind = wallKind(item), isSmoke = item?.type === 'CURVE' && item.metadata?.[SMOKE + 'isVisionLine'] === true;
+    if (item?.type === 'WALL') { stats.native++; if (kind === 'open') stats.nativeOpen++; }
+    else if (isSmoke) { stats.smoke++; if (kind === 'door') stats.smokeDoors++; if (kind === 'open') stats.smokeOpen++; if (kind === 'window') stats.smokeWindows++; }
+  }
+  return stats;
 }
 const side = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
 const within = (a, b, c) => c >= Math.min(a, b) - 1e-9 && c <= Math.max(a, b) + 1e-9;

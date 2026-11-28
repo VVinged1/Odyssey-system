@@ -19,9 +19,9 @@ try{
   s.items.push({id:'ss1',type:'CURVE',layer:'FOG',visible:true,position:{x:10,y:10},rotation:0,scale:{x:1,y:1},points:[{x:0,y:0},{x:90,y:0}],metadata:{'com.battle-system.smoke/vision':{blocking:true}}});});
  await page.locator('#scanWallsBtn').click();await page.locator('dialog.od-report-dialog[open]').waitFor();
  const text=await page.locator('dialog textarea').inputValue();
- for(const part of ['Native WALL items: 1 (blocking 1, open/non-blocking 0, one-sided 0)','segments used for grenade line of sight: 1','FOG / WALL x1','FOG / CURVE x1','com.battle-system.smoke/vision  [FOG / CURVE] x1','example value: {"blocking":true}'])assert.ok(text.includes(part),'report has: '+part+'\n'+text);
+ for(const part of ['Native WALL items: 1 (blocking 1, open/non-blocking 0, one-sided 0)','segments used for grenade line of sight: 1','FOG / WALL x1','FOG / CURVE x1','com.battle-system.smoke/vision  [FOG / CURVE] x1','values: {"blocking":true} x1'])assert.ok(text.includes(part),'report has: '+part+'\n'+text);
  assert.doesNotMatch(text,/com\.codex\.body-hp/);
- assert.match(await page.locator('#statusBox').textContent(),/Walls found: 1 native \(1 blocking\), 1 other extension data keys/);
+ assert.match(await page.locator('#statusBox').textContent(),/Walls found: 1 native \(1 blocking\), 0 Smoke & Spectre lines, 1 segments used/);
  await page.locator('dialog.od-report-dialog [type="submit"]').click();await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
  // Players do not see the button, and cannot trigger it.
  await page.evaluate(()=>window.odysseyTest.setRole('PLAYER'));await page.waitForFunction(()=>document.querySelector('#scanWallsBtn').hidden);

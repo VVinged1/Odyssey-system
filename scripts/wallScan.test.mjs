@@ -12,8 +12,13 @@ test('Lists other extensions\' metadata keys with layer/type, counts and an exam
   const ss=(id,type)=>({id,type,layer:'FOG',position:{x:5,y:6},rotation:0,scale:{x:1,y:1},points:[{x:0,y:0},{x:50,y:0}],metadata:{'com.battle-system.smoke/vision':{blocking:true,id}}});
   const r=scanSceneWalls([ss('a','CURVE'),ss('b','CURVE'),ss('c','LINE'),{id:'t',type:'IMAGE',layer:'CHARACTER',metadata:{'com.codex.body-hp/data':{secret:1}}}]);
   assert.deepEqual(r.extensionKeys.sort(),['com.battle-system.smoke/vision  [FOG / CURVE]','com.battle-system.smoke/vision  [FOG / LINE]']);
-  assert.match(r.text,/com\.battle-system\.smoke\/vision  \[FOG \/ CURVE\] x2/);assert.match(r.text,/example value: \{"blocking":true,"id":"a"\}/);assert.match(r.text,/example geometry: .*"points"/);
+  assert.match(r.text,/com\.battle-system\.smoke\/vision  \[FOG \/ CURVE\] x2/);assert.match(r.text,/values: .*"id":"a"\} x1/);assert.match(r.text,/example geometry: .*"points"/);
   assert.doesNotMatch(r.text,/secret/);
+});
+test('Value distributions are shown, with Smoke & Spectre line stats when provided',()=>{
+  const line=(blocking,extra={})=>({id:String(Math.random()),type:'CURVE',layer:'POINTER',metadata:{'com.battle-system.smoke/blocking':blocking,...extra}});
+  const r=scanSceneWalls([line(true),line(true),line(false,{'com.battle-system.smoke/isWindow':true})],()=>[1,2],()=>({smoke:3,smokeDoors:1,smokeOpen:1,smokeWindows:1}));
+  assert.match(r.text,/blocking  \[POINTER \/ CURVE\] x3\n    values: true x2, false x1/);assert.match(r.text,/Smoke & Spectre vision lines: 3 \(doors 1, open\/non-blocking 1, windows 1/);assert.equal(r.smoke,3);assert.equal(r.segments,2);
 });
 test('An empty or ordinary scene says so and long values are shortened',()=>{
   assert.match(scanSceneWalls([]).text,/Native WALL items: 0/);assert.match(scanSceneWalls([]).text,/No items carry other extensions' metadata/);

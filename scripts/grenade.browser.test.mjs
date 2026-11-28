@@ -90,6 +90,16 @@ try{
  s=await state();assert.equal(before.torso.current-s.torso.current,Math.min(before.torso.current,2));assert.equal(s.effects.at(-1).bonuses.attributes.Perception,-4);assert.equal(s.effects.length,before.effects.length+1);
  const critLog=(await log()).find(e=>/🎯 .*throws Frag grenade/.test(e.title));assert.ok(critLog&&critLog.body.includes('damage 40 x 100% x2 (critical success) = 80')&&critLog.body.includes('margin 74')&&critLog.body.includes('critical success: damage x2'),'critical success logged: '+(critLog&&critLog.body));
  await setSkill('',0);await seed([]);
+ // Smoke & Spectre vision lines (CURVE items with metadata flags): closed lines and doors shield, open doors and windows do not.
+ await page.evaluate(()=>{window.odysseyTest.data('hero').odyssey.inventory.items[0].blastRadius=4.5;window.odysseyTest.state.items.push({id:'ss1',type:'CURVE',layer:'POINTER',visible:true,position:{x:0,y:0},rotation:0,scale:{x:1,y:1},points:[{x:200,y:-100},{x:200,y:400}],style:{closed:false},metadata:{'com.battle-system.smoke/isVisionLine':true,'com.battle-system.smoke/blocking':true}});window.odysseyTest.refresh();});
+ const heroShielded=async()=>{await throwAt(300,100);await page.locator('dialog.od-grenade-dialog[open]').waitFor();const text=await page.locator('dialog .od-hit',{hasText:'Odyssey Ranger'}).textContent();await page.locator('dialog [data-cancel]').click();await page.waitForFunction(()=>!document.querySelector('dialog[open]'));await idle();return text.includes('behind a wall');};
+ const smokeMeta=meta=>page.evaluate(meta=>{const m=window.odysseyTest.state.items.find(i=>i.id==='ss1').metadata;for(const k of Object.keys(m))delete m[k];for(const [k,v] of Object.entries(meta))m['com.battle-system.smoke/'+k]=v;window.odysseyTest.refresh();},meta);
+ assert.equal(await heroShielded(),true,'closed vision line shields');
+ await smokeMeta({isVisionLine:true,blocking:false,isDoor:true});assert.equal(await heroShielded(),false,'open door does not shield');
+ await smokeMeta({isVisionLine:true,blocking:true,isDoor:true});assert.equal(await heroShielded(),true,'closed door shields');
+ await smokeMeta({isVisionLine:true,blocking:true,isWindow:true});assert.equal(await heroShielded(),false,'window lets the blast through');
+ await smokeMeta({});assert.equal(await heroShielded(),false,'an ordinary curve is not a wall');
+ await page.evaluate(()=>{const s=window.odysseyTest.state;s.items=s.items.filter(i=>i.id!=='ss1');window.odysseyTest.refresh();});
  // Walls: a blocking wall between the blast centre and a character shields them. Radius 4.5 at the enemy: the hero (2 m away, behind the wall at x=200) is not hit.
  await page.evaluate(()=>{window.odysseyTest.state.items.push({id:'wall1',type:'WALL',layer:'FOG',name:'Wall',visible:true,position:{x:0,y:0},rotation:0,scale:{x:1,y:1},points:[{x:200,y:-100},{x:200,y:400}],blocking:true,doubleSided:true,metadata:{}});window.odysseyTest.data('hero').odyssey.inventory.items[0].blastRadius=4.5;window.odysseyTest.refresh();});
  const checks=()=>page.locator('dialog .od-hit').evaluateAll(rows=>rows.map(r=>({name:r.querySelector('b').textContent,hit:r.querySelector('input').checked,text:r.textContent})));
@@ -110,5 +120,5 @@ try{
  await page.waitForFunction(()=>{const room=window.odysseyTest.state.room,key=Object.keys(room).find(k=>/debug/i.test(k));return (room[key]||[]).some(e=>e.body.includes('GM included despite a wall'));});
  const forcedLog=(await log()).find(e=>e.body.includes('GM included despite a wall'));assert.ok(forcedLog.body.includes('GM excluded')&&forcedLog.body.includes('Training Target (0 m)'));
  assert.equal(await page.locator('.od-item-usable.is-empty').count(),1);assert.equal(await page.locator('[data-od-action="throw-grenade"]').count(),0);// empty stack: not clickable
- assert.deepEqual(errors,[]);console.log('Grenade flow passed: walls shield targets (GM can overrule), critical success doubles damage, clickable card, circle follows the cursor, difficulty bands, criticals, scatter, damage zones, cancel, preview circle, damage, effect and duration, dud, thrower override, empty stock.');
+ assert.deepEqual(errors,[]);console.log('Grenade flow passed: native and Smoke & Spectre walls shield targets (GM can overrule), critical success doubles damage, clickable card, circle follows the cursor, difficulty bands, criticals, scatter, damage zones, cancel, preview circle, damage, effect and duration, dud, thrower override, empty stock.');
 }catch(error){console.error(error);process.exitCode=1;}finally{await browser.close();server.close();}

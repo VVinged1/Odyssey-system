@@ -2,7 +2,7 @@ import {playerBodyPartsView} from './ui/playerBodyParts.js';
 import {implantAttacks,resolveAbilitySkill,activateImplantAbility} from './implantAbilities.js';
 import {applyCheckedItemUse,itemUseSummary} from './itemUse.js';
 import {scanSceneWalls} from './wallScan.js';
-import {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,resolveThrowCheck,rollThrowCheck,wallSegments,lineBlocked} from './grenade.js';
+import {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,resolveThrowCheck,rollThrowCheck,wallSegments,wallStats,lineBlocked} from './grenade.js';
 import {createFieldDrafts,createTokenWriteQueue} from './fieldDrafts.js';
 import {rangeAdjustment,rangeAdjustmentLabel,distanceMeters} from './rangeRules.js';
 import {createTargetDistance} from './targetDistance.js';
@@ -5145,9 +5145,9 @@ function bindUiEvents() {
   ui.scanWallsBtn?.addEventListener("click", () => {
     if (!isEditable()) { setStatus("Only the GM can scan walls.", "error"); return; }
     void (async () => {
-      const report = scanSceneWalls(await OBR.scene.items.getItems(), wallSegments);
+      const report = scanSceneWalls(await OBR.scene.items.getItems(), wallSegments, wallStats);
       showTextReport("Scene walls", report.text);
-      setStatus(`Walls found: ${report.walls} native (${report.blocking} blocking), ${report.extensionKeys.length} other extension data keys.`, "info");
+      setStatus(`Walls found: ${report.walls} native (${report.blocking} blocking), ${report.smoke} Smoke & Spectre lines, ${report.segments} segments used.`, "info");
     })().catch((error) => setStatus(error?.message ?? "Scan failed.", "error"));
   });
 

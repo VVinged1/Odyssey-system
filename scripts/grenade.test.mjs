@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 // grenade.js reuses the real V1 damage math, which lives in a module that imports the Owlbear SDK: bundle it against the test SDK.
 const root=path.resolve(fileURLToPath(new URL('..',import.meta.url)));
 const bundle=await build({entryPoints:[path.join(root,'grenade.js')],bundle:true,format:'esm',platform:'node',write:false,alias:{'@owlbear-rodeo/sdk':path.join(root,'scripts/fixtures/mockSdk.js')}});
-const {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,wallSegments,lineBlocked,throwDifficulty,rollThrowCheck,resolveThrowCheck,SCATTER_METERS}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,wallSegments,wallStats,SMOKE_WINDOWS_BLOCK,lineBlocked,throwDifficulty,rollThrowCheck,resolveThrowCheck,SCATTER_METERS}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 let n=0;const test=(name,fn)=>{fn();n++;console.log('PASS',name);};
 const seq=values=>{const queue=[...values];return ()=>{if(!queue.length)throw Error('Unexpected random draw.');return queue.shift();};};
 const stage=outcome=>({kind:'skill',result:{outcome}});
@@ -83,6 +83,27 @@ test('Line of sight: crossing blocks; same side, past the end, parallel and gaps
   assert.equal(block({x:300,y:100},{x:200,y:100}),true);// ends exactly on the wall
   assert.equal(block({x:200,y:-300},{x:200,y:600}),true);// collinear overlap
   assert.equal(block({x:300,y:100},{x:100,y:100}),true);assert.equal(lineBlocked({x:0,y:0},{x:10,y:10},[]),false);
+});
+const smoke=(over={},meta={})=>({type:'CURVE',layer:'POINTER',position:{x:0,y:0},rotation:0,scale:{x:1,y:1},points:[{x:200,y:-100},{x:200,y:400}],style:{closed:false},metadata:{'com.battle-system.smoke/isVisionLine':true,'com.battle-system.smoke/blocking':true,'com.battle-system.smoke/doubleSided':true,...meta},...over});
+test('Smoke & Spectre vision lines (CURVE + isVisionLine) block; open doors, windows and ordinary drawings do not',()=>{
+  assert.deepEqual(wallSegments([smoke()]),[[200,-100,200,400]]);
+  assert.deepEqual(wallSegments([smoke({position:{x:10,y:20}})]),[[210,-80,210,420]]);
+  assert.equal(wallSegments([smoke({},{'com.battle-system.smoke/blocking':false})]).length,0);// open door
+  assert.equal(wallSegments([smoke({},{'com.battle-system.smoke/isDoor':true})]).length,1);// closed door blocks
+  assert.equal(wallSegments([smoke({},{'com.battle-system.smoke/isDoor':true,'com.battle-system.smoke/blocking':false})]).length,0);
+  assert.equal(wallSegments([smoke({},{'com.battle-system.smoke/isWindow':true})]).length,0);// windows let a blast through
+  assert.equal(SMOKE_WINDOWS_BLOCK,false);
+  assert.equal(wallSegments([smoke({metadata:{}}),smoke({metadata:{'com.battle-system.smoke/isVisionLine':false}}),smoke({type:'SHAPE'})]).length,0);// plain drawings
+  const noFlag=smoke();delete noFlag.metadata['com.battle-system.smoke/blocking'];assert.equal(wallSegments([noFlag]).length,1);// no flag = blocking
+  assert.equal(wallSegments([smoke({points:[{x:0,y:0},{x:10,y:0},{x:10,y:10}],style:{closed:true}})]).length,3);// closed curve adds its last edge
+  assert.equal(wallSegments([smoke({points:[{x:0,y:0}]})]).length,0);
+});
+test('Line of sight works with Smoke & Spectre lines the same way as with native walls',()=>{
+  const segs=wallSegments([smoke()]);assert.equal(lineBlocked({x:300,y:100},{x:100,y:100},segs),true);assert.equal(lineBlocked({x:300,y:100},{x:250,y:100},segs),false);
+});
+test('Wall stats count native walls and Smoke & Spectre lines, doors, open lines and windows',()=>{
+  const stats=wallStats([wall(),wall({blocking:false}),smoke(),smoke({},{'com.battle-system.smoke/isDoor':true}),smoke({},{'com.battle-system.smoke/blocking':false}),smoke({},{'com.battle-system.smoke/isWindow':true}),{type:'IMAGE'}]);
+  assert.deepEqual(stats,{native:2,nativeOpen:1,smoke:4,smokeDoors:1,smokeOpen:1,smokeWindows:1});
 });
 await (async()=>{
   const tokens=[{id:'a',d:0},{id:'b',d:4.9},{id:'c',d:5},{id:'d',d:5.01},{id:'e',d:null}];

@@ -431,7 +431,7 @@ var ARMOR_TRAINING = { light_armor: "Light Armor", medium_armor: "Medium Armor",
 var ATTRIBUTES = ["Strength", "Agility", "Reaction", "Endurance", "Perception", "Intelligence", "Charisma", "Willpower", "Magic"];
 var n = (v) => Math.max(-999, Math.min(999, Math.trunc(Number(v) || 0)));
 function normalizeBonuses(raw) {
-  const clean = (rows2, attributes = false) => Object.fromEntries(Object.entries(rows2 || {}).filter(([k, v]) => k.length <= 80 && !["__proto__", "constructor", "prototype"].includes(k) && (!attributes || ATTRIBUTES.includes(k)) && n(v)).slice(0, 80).map(([k, v]) => [k, n(v)]));
+  const clean = (rows3, attributes = false) => Object.fromEntries(Object.entries(rows3 || {}).filter(([k, v]) => k.length <= 80 && !["__proto__", "constructor", "prototype"].includes(k) && (!attributes || ATTRIBUTES.includes(k)) && n(v)).slice(0, 80).map(([k, v]) => [k, n(v)]));
   const rangeReduction = normalizeRangeReduction(raw?.rangeReduction);
   const skillCategories = Object.fromEntries(Object.keys(clean(raw?.skills)).filter((k) => ["combat", "applied"].includes(raw?.skillCategories?.[k])).map((k) => [k, raw.skillCategories[k]]));
   return { attributes: clean(raw?.attributes, true), skills: clean(raw?.skills), ...Object.keys(skillCategories).length ? { skillCategories } : {}, ...Object.keys(rangeReduction).length ? { rangeReduction } : {} };
@@ -454,7 +454,7 @@ function armorSummary(o) {
 }
 function effectiveOdyssey(base) {
   var _a, _b, _c, _d;
-  const o = structuredClone(base), rows2 = [], canonical = /* @__PURE__ */ new Map(), available = /* @__PURE__ */ new Set(), direct = /* @__PURE__ */ new Set();
+  const o = structuredClone(base), rows3 = [], canonical = /* @__PURE__ */ new Map(), available = /* @__PURE__ */ new Set(), direct = /* @__PURE__ */ new Set();
   o.baseAttributes = structuredClone(base.attributes);
   o.baseSkills = {};
   o.grantedSkills = {};
@@ -485,7 +485,7 @@ function effectiveOdyssey(base) {
   }
   for (const i of o.inventory?.items || []) {
     if (!itemActive(i)) continue;
-    if (i.kind === "resource" || ["armor", "shield", "implant"].includes(i.kind) && i.equippedPart) rows2.push({ id: i.id, name: i.name, bonuses: ["resource", "implant"].includes(i.kind) ? { ...i.bonuses, rangeReduction: {} } : i.bonuses, passive: true, implant: i.kind === "implant" });
+    if (i.kind === "resource" || ["armor", "shield", "implant"].includes(i.kind) && i.equippedPart) rows3.push({ id: i.id, name: i.name, bonuses: ["resource", "implant"].includes(i.kind) ? { ...i.bonuses, rangeReduction: {} } : i.bonuses, passive: true, implant: i.kind === "implant" });
     if (i.kind === "implant" && i.equippedPart) for (const a of i.abilities || []) {
       if (a.kind && a.kind !== "skill") continue;
       const key = register("implant:" + i.id + ":" + a.id, a.name, a.level, "abilities", i.name, true);
@@ -496,8 +496,8 @@ function effectiveOdyssey(base) {
       }
     }
   }
-  rows2.push(...(base.effects || []).filter((e) => !e.sourceItemId || (o.inventory?.items || []).some((i) => i.id === e.sourceItemId && i.equippedPart && itemActive(i))).map((e) => ({ ...e, implant: !!e.sourceItemId })));
-  for (const row of [...rows2].sort((a, b) => Number(b.implant) - Number(a.implant))) for (const [key] of Object.entries(row.bonuses?.skills || {})) {
+  rows3.push(...(base.effects || []).filter((e) => !e.sourceItemId || (o.inventory?.items || []).some((i) => i.id === e.sourceItemId && i.equippedPart && itemActive(i))).map((e) => ({ ...e, implant: !!e.sourceItemId })));
+  for (const row of [...rows3].sort((a, b) => Number(b.implant) - Number(a.implant))) for (const [key] of Object.entries(row.bonuses?.skills || {})) {
     const label = base.skillLabels[key] || key, k = canonical.get(nameKey(label)) || register(key, label, 0, row.bonuses?.skillCategories?.[key] || "applied", row.name);
     o.skillAliases[key] = k;
     if (row.implant) available.add(k);
@@ -507,7 +507,7 @@ function effectiveOdyssey(base) {
     }
   }
   const skillMods = {};
-  for (const row of rows2) {
+  for (const row of rows3) {
     const skills = {};
     for (const [key, value] of Object.entries(row.bonuses?.skills || {})) {
       const k = o.skillAliases[key] || canonical.get(nameKey(base.skillLabels[key] || key)) || key;
@@ -521,13 +521,13 @@ function effectiveOdyssey(base) {
   const armor = armorSummary(o), trained = !armor.key || (o.skills[armor.key] || 0) >= 1;
   if (!trained) {
     const penalties = armor.key === "light_armor" ? { Agility: -1, Endurance: -1 } : armor.key === "medium_armor" ? { Agility: -2, Endurance: -2, Strength: -2 } : { Agility: -4, Endurance: -5, Strength: -4 };
-    rows2.push({ id: "armor-penalty", name: `${armor.name} \xB7 untrained (${armor.total})`, bonuses: { attributes: penalties, skills: {} }, passive: true });
+    rows3.push({ id: "armor-penalty", name: `${armor.name} \xB7 untrained (${armor.total})`, bonuses: { attributes: penalties, skills: {} }, passive: true });
   }
   o.modifiers = { attributes: {}, skills: skillMods };
-  for (const row of rows2) for (const [k, v] of Object.entries(row.bonuses?.attributes || {})) o.modifiers.attributes[k] = (o.modifiers.attributes[k] || 0) + v;
+  for (const row of rows3) for (const [k, v] of Object.entries(row.bonuses?.attributes || {})) o.modifiers.attributes[k] = (o.modifiers.attributes[k] || 0) + v;
   for (const k of ATTRIBUTES) o.attributes[k] = Math.max(0, (base.attributes[k] || 0) + (o.modifiers.attributes[k] || 0));
-  o.rangeReduction = Object.fromEntries(RANGE_BANDS.map(([key]) => [key, rows2.reduce((sum, row) => sum + (normalizeRangeReduction(row.bonuses?.rangeReduction)[key] || 0), 0)]));
-  o.effectRows = rows2.filter((r) => Object.keys(r.bonuses?.attributes || {}).length || Object.keys(r.bonuses?.skills || {}).length || Object.keys(r.bonuses?.rangeReduction || {}).length);
+  o.rangeReduction = Object.fromEntries(RANGE_BANDS.map(([key]) => [key, rows3.reduce((sum, row) => sum + (normalizeRangeReduction(row.bonuses?.rangeReduction)[key] || 0), 0)]));
+  o.effectRows = rows3.filter((r) => Object.keys(r.bonuses?.attributes || {}).length || Object.keys(r.bonuses?.skills || {}).length || Object.keys(r.bonuses?.rangeReduction || {}).length);
   o.armorSummary = { ...armor, trained };
   return o;
 }
@@ -753,12 +753,54 @@ function itemUseSummary(result) {
   return result.itemName + " \xB7 " + (result.success ? "effect applied" : "no effect") + " \xB7 1 item spent" + (stages.length ? " \xB7 " + stages.join(" \u2192 ") : "");
 }
 
+// wallScan.js
+var OWN_PREFIX = "com.codex.body-hp";
+var short = (value, max = 280) => {
+  let text2;
+  try {
+    text2 = JSON.stringify(value);
+  } catch {
+    text2 = String(value);
+  }
+  return text2.length > max ? text2.slice(0, max) + "\u2026" : text2;
+};
+var count = (map, key) => map.set(key, (map.get(key) || 0) + 1);
+var rows = (map) => [...map.entries()].sort((a, b) => b[1] - a[1] || String(a[0]).localeCompare(String(b[0])));
+function scanSceneWalls(items, segmentsOf = () => []) {
+  const lines = [];
+  const walls = items.filter((i) => i?.type === "WALL");
+  const blocking = walls.filter((w) => w.blocking !== false);
+  const oneSided = blocking.filter((w) => w.doubleSided === false);
+  lines.push(`Scene items: ${items.length}`);
+  lines.push(`Native WALL items: ${walls.length} (blocking ${blocking.length}, open/non-blocking ${walls.length - blocking.length}, one-sided ${oneSided.length})`);
+  lines.push(`Wall segments used for grenade line of sight: ${segmentsOf(items).length}`);
+  if (walls[0]) lines.push("First wall: " + short({ position: walls[0].position, rotation: walls[0].rotation, scale: walls[0].scale, points: walls[0].points, blocking: walls[0].blocking, doubleSided: walls[0].doubleSided, layer: walls[0].layer }, 400));
+  const kinds2 = /* @__PURE__ */ new Map();
+  for (const item of items) count(kinds2, `${item.layer || "?"} / ${item.type || "?"}`);
+  lines.push("", "Items by layer / type:");
+  for (const [key, n2] of rows(kinds2)) lines.push(`  ${key} x${n2}`);
+  const keys = /* @__PURE__ */ new Map(), examples = /* @__PURE__ */ new Map();
+  for (const item of items) for (const key of Object.keys(item.metadata || {})) {
+    if (key.startsWith(OWN_PREFIX)) continue;
+    const label = `${key}  [${item.layer || "?"} / ${item.type || "?"}]`;
+    count(keys, label);
+    if (!examples.has(label)) examples.set(label, item);
+  }
+  lines.push("", keys.size ? "Items with other extensions' metadata (key [layer / type] x count):" : "No items carry other extensions' metadata.");
+  for (const [label, n2] of rows(keys)) {
+    const item = examples.get(label), key = label.split("  [")[0];
+    lines.push(`  ${label} x${n2}`, `    example value: ${short(item.metadata[key])}`);
+    if (item.points || item.commands) lines.push(`    example geometry: ${short({ position: item.position, rotation: item.rotation, scale: item.scale, points: item.points, commands: item.commands && item.commands.slice(0, 6) }, 300)}`);
+  }
+  return { text: lines.join("\n"), walls: walls.length, blocking: blocking.length, extensionKeys: [...keys.keys()] };
+}
+
 // itemGroups.js
 var stable = (value) => Array.isArray(value) ? value.map(stable) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, stable(value[k])])) : value;
 var itemNameKey = (item) => String(item.name || "").trim().toLocaleLowerCase();
-function groupNamedItems(rows2, getValue = (row) => row) {
+function groupNamedItems(rows3, getValue = (row) => row) {
   const groups = /* @__PURE__ */ new Map();
-  for (const row of rows2) {
+  for (const row of rows3) {
     const v = getValue(row), key = (v.kind || "") + ":" + itemNameKey(v);
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
@@ -809,12 +851,12 @@ var kinds = /* @__PURE__ */ new Set(["item", "consumable", "medical", "tool", "r
 function newId() {
   return globalThis.crypto.randomUUID();
 }
-function rows(raw, map) {
+function rows2(raw, map) {
   const seen = /* @__PURE__ */ new Set();
   return (Array.isArray(raw) ? raw : []).slice(0, LIMIT).filter((r) => r && typeof r === "object").map(map).filter((r) => r.id && !seen.has(r.id) && seen.add(r.id));
 }
 function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {}) {
-  const items = rows(raw?.items, (r, i) => ({
+  const items = rows2(raw?.items, (r, i) => ({
     id: text(r.id || `legacy-item-${i}`),
     name: text(r.name) || "Item",
     kind: kinds.has(r.kind) ? r.kind : "item",
@@ -846,7 +888,7 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     item.quantity = 1;
   }
   items.splice(0, items.length, ...mergeInventoryStacks(items, preferredId, skillLabels));
-  const magazines = rows(raw?.magazines, (r, i) => ({
+  const magazines = rows2(raw?.magazines, (r, i) => ({
     id: text(r.id || `legacy-magazine-${i}`),
     name: text(r.name) || "Magazine",
     description: text(r.description, 2e3),
@@ -915,11 +957,11 @@ function fillMagazine(odyssey, id, ammoId) {
   if (!mag || !ammo) throw new Error("Choose a magazine and ammunition.");
   if (magazineWeapon(odyssey, id)) throw new Error("Detach the magazine before filling it, or use weapon reload.");
   if (mag.loaded && mag.loadedAmmoId !== ammoId) throw new Error("Empty the magazine before changing ammunition.");
-  const count = Math.min(mag.capacity - mag.loaded, ammo.quantity);
-  if (count < 1) throw new Error("Magazine is full or reserve is empty.");
+  const count2 = Math.min(mag.capacity - mag.loaded, ammo.quantity);
+  if (count2 < 1) throw new Error("Magazine is full or reserve is empty.");
   mag.loadedAmmoId = ammoId;
-  mag.loaded += count;
-  ammo.quantity -= count;
+  mag.loaded += count2;
+  ammo.quantity -= count2;
 }
 function setMagazineRounds(odyssey, id, rounds, ammoId) {
   const mag = odyssey.inventory.magazines.find((m) => m.id === id);
@@ -4882,22 +4924,22 @@ function reloadMagazine(odyssey, weaponIndex, ammoId) {
     previous.quantity += weapon.loaded;
     weapon.loaded = 0;
   }
-  const count = Math.min(weapon.capacity - weapon.loaded, ammo.quantity);
-  if (count <= 0) throw new Error("Magazine is full or ammo reserve is empty.");
+  const count2 = Math.min(weapon.capacity - weapon.loaded, ammo.quantity);
+  if (count2 <= 0) throw new Error("Magazine is full or ammo reserve is empty.");
   weapon.loadedAmmoId = ammoId;
-  weapon.loaded += count;
-  ammo.quantity -= count;
+  weapon.loaded += count2;
+  ammo.quantity -= count2;
 }
-function getAmmoShot(odyssey, weaponIndex, ammoId, count) {
+function getAmmoShot(odyssey, weaponIndex, ammoId, count2) {
   const weapon = odyssey.weapons.ranged[weaponIndex];
   const ammo = odyssey.ammunition.find((item) => item.id === ammoId);
   if (!weapon || !ammo || !weapon.ammoIds.includes(ammoId) || weapon.loadedAmmoId !== ammoId) {
     throw new Error("The selected ammunition must be loaded by the GM first.");
   }
-  if (!Number.isInteger(count) || count < 1 || count > weapon.loaded || count > weapon.capacity) {
+  if (!Number.isInteger(count2) || count2 < 1 || count2 > weapon.loaded || count2 > weapon.capacity) {
     throw new Error("Not enough rounds in the magazine.");
   }
-  return { ammoId, count, damage: ammo.damage * count, penetration: ammo.penetration, name: ammo.name };
+  return { ammoId, count: count2, damage: ammo.damage * count2, penetration: ammo.penetration, name: ammo.name };
 }
 function consumeAmmo(odyssey, weaponIndex, shot) {
   getAmmoShot(odyssey, weaponIndex, shot.ammoId, shot.count);
@@ -5816,9 +5858,9 @@ async function syncTrackedOverlays() {
 function rollPercent() {
   return Math.floor(Math.random() * 100) + 1;
 }
-function rollDice(sides, modifier2 = 0, count = 1) {
+function rollDice(sides, modifier2 = 0, count2 = 1) {
   const safeSides = clamp(Number(sides) || 0, 2, Number.MAX_SAFE_INTEGER);
-  const safeCount = clamp(Number(count) || 0, 1, 100);
+  const safeCount = clamp(Number(count2) || 0, 1, 100);
   const rolls = Array.from({ length: safeCount }, () => Math.floor(Math.random() * safeSides) + 1);
   const subtotal = rolls.reduce((sum, roll) => sum + roll, 0);
   return {
@@ -6041,7 +6083,7 @@ function blastDamage(item, armor, factor = 1) {
 function blastBonuses(item, factor = 1) {
   const bonuses = normalizeBonuses(item.bonuses);
   if (factor === 1) return bonuses;
-  const scale = (rows2) => Object.fromEntries(Object.entries(rows2 || {}).map(([key, value]) => [key, Math.trunc(value * factor)]).filter(([, value]) => value));
+  const scale = (rows3) => Object.fromEntries(Object.entries(rows3 || {}).map(([key, value]) => [key, Math.trunc(value * factor)]).filter(([, value]) => value));
   return { ...bonuses, attributes: scale(bonuses.attributes), skills: scale(bonuses.skills) };
 }
 var hasBlastEffect = (item) => {
@@ -6092,10 +6134,10 @@ function createFieldDrafts() {
       return tokens.get(tokenId)?.get(key);
     },
     finish(tokenId, key, draft2) {
-      const rows2 = tokens.get(tokenId);
-      if (rows2?.get(key) !== draft2) return;
-      rows2.delete(key);
-      if (!rows2.size) tokens.delete(tokenId);
+      const rows3 = tokens.get(tokenId);
+      if (rows3?.get(key) !== draft2) return;
+      rows3.delete(key);
+      if (!rows3.size) tokens.delete(tokenId);
     },
     clear(tokenId) {
       tokens.delete(tokenId);
@@ -6367,6 +6409,8 @@ var paths = {
 function iconFor(text2) {
   if (/description/i.test(text2)) return "info";
   if (/throw/i.test(text2)) return "target";
+  if (/^scan/i.test(text2)) return "target";
+  if (/^copy/i.test(text2)) return "copy";
   if (/detonate/i.test(text2)) return "attack";
   if (/cancel|clear|remove|delete|unequip|detach|close/i.test(text2)) return "close";
   if (/edit|rename|set rounds|set magazine/i.test(text2)) return "edit";
@@ -6567,8 +6611,8 @@ function skillCards(o, groups, editable) {
   return '<div class="cp-screen"><div class="cp-row cp-roll-options"><label>Roll modifier <input type="number" value="0" data-profile-modifier="skill" aria-label="Skill roll modifier"></label><button type="button" class="secondary" data-action="profile-random-skill">d100 vs d100</button>' + (editable ? '<button type="button" class="secondary" data-od-action="add-skill">+ Skill</button>' : "") + "</div>" + groups.filter(([, entries]) => entries.length).map(([label, entries]) => '<div class="cp-section-title">' + esc2(label) + '</div><div class="cp-list">' + entries.map(skillRow).join("") + "</div>").join("") + (passives.length ? '<div class="cp-passives cp-row"><span class="cp-muted">Armor training</span>' + passives.map(([k, label]) => '<span class="cp-pill">' + esc2(label) + " " + o.skills[k] + "</span>").join("") + (editable ? '<button type="button" class="cp-pencil" data-od-action="edit-training" aria-label="Edit armor training">\u270E</button>' : "") + "</div>" : "") + "</div>";
 }
 function effectChips(o, gm) {
-  const rows2 = o.effectRows || [];
-  return `<div class="cp-row cp-effects">${rows2.map((e) => `<span class="cp-effect" title="${esc2(bonusText(e.bonuses))}"><b>${esc2(e.name)}</b> ${esc2(bonusText(e.bonuses))}${e.duration ? ` <i>\xB7 ${esc2(e.duration)}</i>` : ""}${gm && !e.passive ? `<button type="button" data-od-action="remove-effect" data-id="${esc2(e.id)}" aria-label="Remove ${esc2(e.name)}">\xD7</button>` : ""}</span>`).join("")}${o.armorSummary?.total ? `<span class="cp-pill">${esc2(o.armorSummary.name)} \xB7 ${o.armorSummary.total} \xB7 ${o.armorSummary.trained ? "trained" : "untrained"}</span>` : ""}</div>`;
+  const rows3 = o.effectRows || [];
+  return `<div class="cp-row cp-effects">${rows3.map((e) => `<span class="cp-effect" title="${esc2(bonusText(e.bonuses))}"><b>${esc2(e.name)}</b> ${esc2(bonusText(e.bonuses))}${e.duration ? ` <i>\xB7 ${esc2(e.duration)}</i>` : ""}${gm && !e.passive ? `<button type="button" data-od-action="remove-effect" data-id="${esc2(e.id)}" aria-label="Remove ${esc2(e.name)}">\xD7</button>` : ""}</span>`).join("")}${o.armorSummary?.total ? `<span class="cp-pill">${esc2(o.armorSummary.name)} \xB7 ${o.armorSummary.total} \xB7 ${o.armorSummary.trained ? "trained" : "untrained"}</span>` : ""}</div>`;
 }
 function inventoryView(tracker, gm, recipients = []) {
   const o = tracker.odyssey, inv = o.inventory;
@@ -6594,7 +6638,7 @@ function inventoryView(tracker, gm, recipients = []) {
   };
   const abilities = activeImplantAbilities(o).map(({ item, ability, key }) => '<article class="cp-card cp-row"><b>' + esc2(ability.name) + '</b><span class="cp-muted">' + esc2(item.name) + "</span>" + descriptionButton(ability.name, ability.description) + (ability.kind === "attack" ? '<span class="cp-pill">DMG ' + ability.damage + " \xB7 " + esc2(ability.skill) + '</span><button type="button" data-od-action="implant-attack" data-key="' + esc2(key) + '">Prepare attack</button>' : '<button type="button" data-od-action="activate-implant" data-id="' + esc2(item.id) + '" data-ability-id="' + esc2(ability.id) + '" ' + ((o.effects || []).some((e) => e.id === "implant-effect:" + item.id + ":" + ability.id) ? "disabled" : "") + ">Activate bonuses</button>") + "</article>").join("");
   const equippedItems = inv.items.filter((i) => i.equippedPart).map(renderItem).join("");
-  const items = groupNamedItems(inv.items.filter((i) => !i.equippedPart)).map((rows2) => rows2.length === 1 ? renderItem(rows2[0]) : '<details class="cp-card od-named-group"><summary>' + esc2(rows2[0].name) + " \xB7 \xD7" + rows2.reduce((sum, i) => sum + i.quantity, 0) + " \xB7 " + rows2.length + " variants</summary>" + rows2.map(renderItem).join("") + "</details>").join("");
+  const items = groupNamedItems(inv.items.filter((i) => !i.equippedPart)).map((rows3) => rows3.length === 1 ? renderItem(rows3[0]) : '<details class="cp-card od-named-group"><summary>' + esc2(rows3[0].name) + " \xB7 \xD7" + rows3.reduce((sum, i) => sum + i.quantity, 0) + " \xB7 " + rows3.length + " variants</summary>" + rows3.map(renderItem).join("") + "</details>").join("");
   const ammo = o.ammunition.map((a) => `<article class="cp-card cp-row">${a.quantity ? grip("ammo", a.id) : ""}<b>${esc2(a.name)}</b><span class="cp-pill">Ammo \xD7${a.quantity}</span><span class="cp-muted">DMG ${a.damage} \xB7 AP ${a.penetration}</span>${descriptionButton(a.name, a.description)}${edit("ammo", a.id)}</article>`).join("");
   const mags = inv.magazines.map((m) => {
     const w = o.weapons.ranged.find((w2) => w2.magazineId === m.id), a = o.ammunition.find((a2) => a2.id === m.loadedAmmoId);
@@ -6632,8 +6676,8 @@ var blueprintText = (blueprint) => JSON.stringify(stable2(blueprint));
 var ammoDefinition = (a) => ({ name: a.name, damage: a.damage, penetration: a.penetration });
 var sameAmmo2 = (a, b) => a.name === b.name && a.damage === b.damage && a.penetration === b.penetration;
 var sameMagazine = (a, b) => a.name === b.name && a.capacity === b.capacity;
-function uniqueDefinitions(rows2, project) {
-  return [...new Map(rows2.map((row) => {
+function uniqueDefinitions(rows3, project) {
+  return [...new Map(rows3.map((row) => {
     const value = project(row);
     return [blueprintText(value), value];
   })).entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value);
@@ -7003,18 +7047,18 @@ function showItemPool({ getCatalog, character, onGive, onDelete, onExport, onImp
       const b = e.blueprint, v = b.values;
       return '<article class="cp-card cp-row"><b>' + esc2(v.name) + '</b><span class="cp-pill">' + esc2(v.kind) + '</span><span class="cp-muted">' + esc2([v.armor ? "Armor " + v.armor : "", v.criticalMax ? "HP " + v.criticalMax : "", v.capacity ? "Capacity " + v.capacity : "", v.damage ? "DMG " + v.damage : "", v.useSkill ? "Use: " + v.useSkill : ""].filter(Boolean).join(" \xB7 ")) + "</span>" + descriptionButton(v.name, v.description) + '<button type="button" data-pool-give="' + esc2(e.id) + '" ' + (busy ? "disabled" : "") + '>Give item</button><button type="button" data-pool-delete="' + esc2(e.id) + '" class="danger" aria-label="Remove definition from pool" ' + (busy ? "disabled" : "") + ">\xD7</button></article>";
     };
-    const rows2 = (entries) => groupNamedItems(entries, (e) => ({ ...e.blueprint.values, kind: e.blueprint.type === "item" ? e.blueprint.values.kind : e.id })).map((group) => group.length === 1 ? row(group[0]) : '<details class="cp-card od-named-group"><summary>' + esc2(group[0].blueprint.values.name) + " \xB7 " + group.length + " variants</summary>" + group.map(row).join("") + "</details>").join("");
+    const rows3 = (entries) => groupNamedItems(entries, (e) => ({ ...e.blueprint.values, kind: e.blueprint.type === "item" ? e.blueprint.values.kind : e.id })).map((group) => group.length === 1 ? row(group[0]) : '<details class="cp-card od-named-group"><summary>' + esc2(group[0].blueprint.values.name) + " \xB7 " + group.length + " variants</summary>" + group.map(row).join("") + "</details>").join("");
     if (search) {
       const words = search.split(/\s+/);
       const matches = catalog.entries.filter((e) => {
         const text2 = [e.blueprint.values.name, e.blueprint.values.kind, e.blueprint.values.description || "", ...poolCategoryPaths(e.blueprint).flat()].join(" ").toLowerCase();
         return words.every((word) => text2.includes(word));
       });
-      list.innerHTML = rows2(matches) || '<p class="cp-muted">No matching items.</p>';
+      list.innerHTML = rows3(matches) || '<p class="cp-muted">No matching items.</p>';
     } else {
       const group = (node, path = [], level = 0) => {
         const key = JSON.stringify([...path, node.label]), open = expanded.get(key) ?? level === 0;
-        return '<details class="od-pool-category" data-pool-category="' + esc2(key) + '" ' + (open ? "open" : "") + "><summary>" + esc2(node.label) + ' <span class="cp-pill">' + node.count + '</span></summary><div class="od-pool-category-body">' + rows2(node.entries) + node.children.map((child) => group(child, [...path, node.label], level + 1)).join("") + "</div></details>";
+        return '<details class="od-pool-category" data-pool-category="' + esc2(key) + '" ' + (open ? "open" : "") + "><summary>" + esc2(node.label) + ' <span class="cp-pill">' + node.count + '</span></summary><div class="od-pool-category-body">' + rows3(node.entries) + node.children.map((child) => group(child, [...path, node.label], level + 1)).join("") + "</div></details>";
       };
       list.innerHTML = groupPoolEntries(catalog.entries).map((node) => group(node)).join("") || '<p class="cp-muted">The campaign item pool is empty.</p>';
     }
@@ -7087,7 +7131,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
   values.acceptedMagazineIds ?? (values.acceptedMagazineIds = existing.id ? magazines.filter((m) => m.id === existing.magazineId || m.capacity === existing.capacity && (!m.loaded || (existing.ammoIds || []).includes(m.loadedAmmoId))).map((m) => m.id) : []);
   const magazineChoices = [...new Map(magazines.map((m) => [JSON.stringify([m.name, m.capacity]), m])).values()];
   const skillChoices = [...skills];
-  const findSkill = (rows2, name) => rows2.find(([key, label]) => [key, label].some((v) => String(v).trim().toLowerCase() === String(name).trim().toLowerCase()));
+  const findSkill = (rows3, name) => rows3.find(([key, label]) => [key, label].some((v) => String(v).trim().toLowerCase() === String(name).trim().toLowerCase()));
   const ownSkill = (name) => findSkill(skills, name);
   if (values.bonuses) {
     values.bonuses = structuredClone(values.bonuses);
@@ -7107,13 +7151,13 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
   const rangeEditor = (prefix, value = {}) => `<fieldset class="od-range-reduction"><legend>Range penalty reduction \xB7 per band</legend>${RANGE_BANDS.map(([key, label]) => field(prefix + key, label, value[key] || 0, "number")).join("")}</fieldset>`;
   function bonusEditor(bonuses = {}, allowSkills = true, allowRange = true) {
     const assigned = Object.entries(bonuses.skills || {}), available = skillChoices.filter(([key]) => !assigned.some(([assignedKey]) => key === assignedKey));
-    const rows2 = assigned.map(([key, value]) => {
+    const rows3 = assigned.map(([key, value]) => {
       const own = ownSkill(key), label = own?.[1] || skillChoices.find(([k]) => k === key)?.[1] || key;
       const category = own ? ["combat", "applied"].includes(own[2]) ? '<input type="hidden" name="skillCategory:' + esc2(key) + '" value="' + esc2(own[2]) + '">' : "" : select("skillCategory:" + key, "Category", [["combat", "Combat"], ["applied", "Applied"]], bonuses.skillCategories?.[key] || "applied");
       return '<div class="od-bonus-skill-row">' + field("skill:" + key, label + " \xB7 level bonus", value, "number") + category + '<button type="button" data-remove-bonus-skill="' + esc2(key) + '" aria-label="Remove ' + esc2(label) + ' bonus" title="Remove skill bonus">\xD7</button></div>';
     }).join("");
     const picker = '<div class="od-bonus-skill-picker">' + select("bonusSkillChoice", "Skill", [["", "Choose skill"], ...available.map(([key, label]) => [key, label])], "") + field("bonusSkillValue", "Level bonus", 1, "number", 10) + '<button type="button" data-add-existing-bonus-skill title="Add selected skill bonus">+ Skill bonus</button></div>';
-    return '<fieldset class="od-bonuses"><legend>Passive bonuses</legend>' + (allowRange ? rangeEditor("bonusRange:", bonuses.rangeReduction) : "") + ATTRIBUTES.map((k) => field("attr:" + k, k, bonuses.attributes?.[k] || 0, "number")).join("") + (allowSkills ? '<div class="od-bonus-skills">' + rows2 + picker + '<details class="od-new-bonus-skill"><summary>New skill</summary><div class="od-bonus-new-fields">' + field("newBonusSkillName", "New skill name") + field("newBonusSkillValue", "Level bonus", 1, "number", 10) + select("newBonusSkillCategory", "Category", [["combat", "Combat"], ["applied", "Applied"]], "applied") + '<button type="button" data-add-bonus-skill title="Add new skill bonus">+ Skill bonus</button></div></details></div>' : "") + "</fieldset>";
+    return '<fieldset class="od-bonuses"><legend>Passive bonuses</legend>' + (allowRange ? rangeEditor("bonusRange:", bonuses.rangeReduction) : "") + ATTRIBUTES.map((k) => field("attr:" + k, k, bonuses.attributes?.[k] || 0, "number")).join("") + (allowSkills ? '<div class="od-bonus-skills">' + rows3 + picker + '<details class="od-new-bonus-skill"><summary>New skill</summary><div class="od-bonus-new-fields">' + field("newBonusSkillName", "New skill name") + field("newBonusSkillValue", "Level bonus", 1, "number", 10) + select("newBonusSkillCategory", "Category", [["combat", "Combat"], ["applied", "Applied"]], "applied") + '<button type="button" data-add-bonus-skill title="Add new skill bonus">+ Skill bonus</button></div></details></div>' : "") + "</fieldset>";
   }
   const abilityDrafts = new Map((existing.abilities || []).map((a) => [a.id, structuredClone(a)]));
   function abilityBonusSkill(key = "", value = 0) {
@@ -7534,7 +7578,7 @@ function installCharacterTools(host) {
   const putBlueprints = async (blueprints, automatic = false) => {
     await requirePoolGM();
     const metadata = await readPool(), patch = {};
-    let count = Object.entries(metadata).filter(([key, value]) => key.startsWith(ITEM_POOL_PREFIX) && value && !value.deleted).length;
+    let count2 = Object.entries(metadata).filter(([key, value]) => key.startsWith(ITEM_POOL_PREFIX) && value && !value.deleted).length;
     for (const blueprint of blueprints) {
       validateBlueprint(blueprint);
       const text2 = blueprintText(blueprint);
@@ -7546,7 +7590,7 @@ function installCharacterTools(host) {
       const key = ITEM_POOL_PREFIX + id;
       if (metadata[key] && (automatic || !metadata[key].deleted)) continue;
       if (Object.hasOwn(patch, key)) continue;
-      if ((!metadata[key] || metadata[key].deleted) && ++count > 2e3) throw new Error("Campaign item pool is full. Export a backup and remove unused definitions.");
+      if ((!metadata[key] || metadata[key].deleted) && ++count2 > 2e3) throw new Error("Campaign item pool is full. Export a backup and remove unused definitions.");
       patch[key] = { blueprint };
     }
     await requirePoolGM();
@@ -8231,6 +8275,7 @@ var ui = {
   roleBadge: document.getElementById("roleBadge"),
   refreshBtn: document.getElementById("refreshBtn"),
   syncBtn: document.getElementById("syncBtn"),
+  scanWallsBtn: document.getElementById("scanWallsBtn"),
   statusBox: document.getElementById("statusBox"),
   selectionHint: document.getElementById("selectionHint"),
   selectedTokenPanel: document.getElementById("selectedTokenPanel"),
@@ -8353,13 +8398,13 @@ function sanitizeDebugEntries(raw) {
 }
 var ROOM_LOG_BUDGET = 16e3;
 function fitDebugEntriesToRoom(entries, metadata) {
-  const rows2 = [...entries], bytes = () => new TextEncoder().encode(JSON.stringify({ ...metadata, [DEBUG_LOG_KEY]: rows2 })).length;
-  while (rows2.length > 1 && bytes() > ROOM_LOG_BUDGET) rows2.pop();
-  while (rows2.length === 1 && bytes() > ROOM_LOG_BUDGET && rows2[0].body.length > 200) {
+  const rows3 = [...entries], bytes = () => new TextEncoder().encode(JSON.stringify({ ...metadata, [DEBUG_LOG_KEY]: rows3 })).length;
+  while (rows3.length > 1 && bytes() > ROOM_LOG_BUDGET) rows3.pop();
+  while (rows3.length === 1 && bytes() > ROOM_LOG_BUDGET && rows3[0].body.length > 200) {
     const over = bytes() - ROOM_LOG_BUDGET;
-    rows2[0] = { ...rows2[0], body: rows2[0].body.slice(0, Math.max(100, rows2[0].body.length - over - 40)).replace(/\n?[^\n]*$/, "") + "\n\u2026 (shortened to fit the room log)" };
+    rows3[0] = { ...rows3[0], body: rows3[0].body.slice(0, Math.max(100, rows3[0].body.length - over - 40)).replace(/\n?[^\n]*$/, "") + "\n\u2026 (shortened to fit the room log)" };
   }
-  return rows2;
+  return rows3;
 }
 function mergeDebugEntries(...entryGroups) {
   const merged = /* @__PURE__ */ new Map();
@@ -9048,9 +9093,9 @@ function formatRollSkillDebug({ tokenName, skillName, result }) {
     )
   ].join("\n");
 }
-function formatTextTable(headers, rows2) {
+function formatTextTable(headers, rows3) {
   const normalizedHeaders = headers.map((cell) => String(cell ?? ""));
-  const normalizedRows = rows2.map((row) => row.map((cell) => String(cell ?? "")));
+  const normalizedRows = rows3.map((row) => row.map((cell) => String(cell ?? "")));
   const widths = normalizedHeaders.map(
     (header, columnIndex) => Math.max(
       header.length,
@@ -10260,6 +10305,7 @@ function renderSelectedToken() {
 }
 function render() {
   ui.roleBadge.textContent = playerRole === "GM" ? "GM" : "PLAYER";
+  if (ui.scanWallsBtn) ui.scanWallsBtn.hidden = playerRole !== "GM";
   ui.clearDebugBtn?.classList.toggle("hidden", playerRole !== "GM");
   renderSelectedToken();
   renderDebugConsole();
@@ -11165,9 +11211,9 @@ async function performRollDice() {
     return;
   }
   const dice = Number(getActionFieldValue('[data-roll-field="dice"]')) || 20;
-  const count = Number(getActionFieldValue('[data-roll-field="count"]')) || 1;
+  const count2 = Number(getActionFieldValue('[data-roll-field="count"]')) || 1;
   const modifier2 = Number(getActionFieldValue('[data-roll-field="modifier"]')) || 0;
-  const result = rollDice(dice, modifier2, count);
+  const result = rollDice(dice, modifier2, count2);
   const diceLabel = `${result.count}d${result.sides}`;
   const summary = buildDiceRollSummary(diceLabel, result);
   await updateTrackerData2(token.id, (current2) => {
@@ -11718,9 +11764,9 @@ async function performPrivateGmRoll() {
     return;
   }
   const dice = Number(getActionFieldValue('[data-gm-roll-field="dice"]')) || 20;
-  const count = Number(getActionFieldValue('[data-gm-roll-field="count"]')) || 1;
+  const count2 = Number(getActionFieldValue('[data-gm-roll-field="count"]')) || 1;
   const modifier2 = Number(getActionFieldValue('[data-gm-roll-field="modifier"]')) || 0;
-  const result = rollDice(dice, modifier2, count);
+  const result = rollDice(dice, modifier2, count2);
   const diceLabel = `${result.count}d${result.sides}`;
   const summary = buildDiceRollSummary(diceLabel, result);
   pushPrivateGmEntry(
@@ -11733,11 +11779,42 @@ async function performPrivateGmRoll() {
   scheduleRender();
   setStatus(`Private GM roll. ${summary}`, "success");
 }
+function showTextReport(title, text2) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "od-dialog od-report-dialog";
+  dialog.innerHTML = `<form method="dialog"><h2>${escapeHtml(title)}</h2><textarea class="od-report" readonly spellcheck="false"></textarea><div class="cp-row"><button type="button" data-copy-report>Copy report</button><button type="submit">Close</button></div></form>`;
+  const area = dialog.querySelector("textarea");
+  area.value = text2;
+  dialog.querySelector("[data-copy-report]").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(text2);
+      setStatus("Report copied.", "success");
+    } catch {
+      area.focus();
+      area.select();
+      setStatus("Select the text and copy it (Ctrl+C).", "info");
+    }
+  });
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
 function bindUiEvents() {
   ui.refreshBtn.addEventListener("click", () => {
     void syncState(true).catch((error) => {
       setStatus(error?.message ?? "Refresh failed.", "error");
     });
+  });
+  ui.scanWallsBtn?.addEventListener("click", () => {
+    if (!isEditable()) {
+      setStatus("Only the GM can scan walls.", "error");
+      return;
+    }
+    void (async () => {
+      const report = scanSceneWalls(await lib_default.scene.items.getItems(), wallSegments);
+      showTextReport("Scene walls", report.text);
+      setStatus(`Walls found: ${report.walls} native (${report.blocking} blocking), ${report.extensionKeys.length} other extension data keys.`, "info");
+    })().catch((error) => setStatus(error?.message ?? "Scan failed.", "error"));
   });
   ui.syncBtn.addEventListener("click", () => {
     if (!isEditable()) {

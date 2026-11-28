@@ -30,6 +30,9 @@ Automatic hit on the **Torso**. Damage and effect fall off from the centre in th
 ## Public log
 Every throw writes one entry to the combat log with: thrower, grenade, distance, each roll (characteristic d20 and the d100 + skill×10 against the difficulty band), the rolled landing and any GM override, the blast radius with its 100/50/25 ring limits, damage/penetration/effect, and who was shielded by walls or overruled by the GM, and a table per target: distance, ring share, armor − penetration, damage × share, margin, wound label and applied damage, Torso HP/minor/serious before → after (special HP too), and the effect with its duration note. Each target also gets a short line in its own roll history.
 
+## Scan walls
+A GM-only **Scan walls** button (top of the panel, next to Rebuild Overlays) opens a copyable report of how the scene stores walls: the number of native `WALL` items (blocking / open / one-sided), how many segments the grenade check uses, all items by layer and type, and every other extension's metadata key with a count and an example value. Use it to see whether a fog extension (e.g. Smoke & Spectre) draws native walls (then they already work) or keeps its own data (then it would need a dedicated reader).
+
 ## Notes
 - The public log is stored in room metadata (16 KB limit). Entries are now trimmed to fit (oldest dropped first, a single oversized entry is shortened) so long grenade entries cannot make later log writes fail.
 - The blast circle is one shape that is moved while aiming; all circle changes are serialized so fast pointer moves cannot leave extra circles.

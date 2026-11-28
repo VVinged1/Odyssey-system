@@ -532,6 +532,8 @@ var paths = {
 function iconFor(text2) {
   if (/description/i.test(text2)) return "info";
   if (/throw/i.test(text2)) return "target";
+  if (/^scan/i.test(text2)) return "target";
+  if (/^copy/i.test(text2)) return "copy";
   if (/detonate/i.test(text2)) return "attack";
   if (/cancel|clear|remove|delete|unequip|detach|close/i.test(text2)) return "close";
   if (/edit|rename|set rounds|set magazine/i.test(text2)) return "edit";

@@ -1,6 +1,7 @@
 import {playerBodyPartsView} from './ui/playerBodyParts.js';
 import {implantAttacks,resolveAbilitySkill,activateImplantAbility} from './implantAbilities.js';
 import {applyCheckedItemUse,itemUseSummary} from './itemUse.js';
+import {scanSceneWalls} from './wallScan.js';
 import {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,resolveThrowCheck,rollThrowCheck,wallSegments,lineBlocked} from './grenade.js';
 import {createFieldDrafts,createTokenWriteQueue} from './fieldDrafts.js';
 import {rangeAdjustment,rangeAdjustmentLabel,distanceMeters} from './rangeRules.js';
@@ -138,6 +139,7 @@ const ui = {
   roleBadge: document.getElementById("roleBadge"),
   refreshBtn: document.getElementById("refreshBtn"),
   syncBtn: document.getElementById("syncBtn"),
+  scanWallsBtn: document.getElementById("scanWallsBtn"),
   statusBox: document.getElementById("statusBox"),
   selectionHint: document.getElementById("selectionHint"),
   selectedTokenPanel: document.getElementById("selectedTokenPanel"),
@@ -3568,6 +3570,7 @@ function renderAllCharacters() {
 
 function render() {
   ui.roleBadge.textContent = playerRole === "GM" ? "GM" : "PLAYER";
+  if (ui.scanWallsBtn) ui.scanWallsBtn.hidden = playerRole !== "GM";
 
 
   ui.clearDebugBtn?.classList.toggle("hidden", playerRole !== "GM");
@@ -5116,11 +5119,36 @@ async function performPrivateGmRoll() {
   setStatus(`Private GM roll. ${summary}`, "success");
 }
 
+// Read-only text dialog (selectable, with a Copy button) for diagnostics.
+function showTextReport(title, text) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "od-dialog od-report-dialog";
+  dialog.innerHTML = `<form method="dialog"><h2>${escapeHtml(title)}</h2><textarea class="od-report" readonly spellcheck="false"></textarea><div class="cp-row"><button type="button" data-copy-report>Copy report</button><button type="submit">Close</button></div></form>`;
+  const area = dialog.querySelector("textarea");
+  area.value = text;
+  dialog.querySelector("[data-copy-report]").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(text); setStatus("Report copied.", "success"); }
+    catch { area.focus(); area.select(); setStatus("Select the text and copy it (Ctrl+C).", "info"); }
+  });
+  dialog.addEventListener("close", () => dialog.remove());
+  document.body.append(dialog);
+  dialog.showModal();
+}
+
 function bindUiEvents() {
   ui.refreshBtn.addEventListener("click", () => {
     void syncState(true).catch((error) => {
       setStatus(error?.message ?? "Refresh failed.", "error");
     });
+  });
+
+  ui.scanWallsBtn?.addEventListener("click", () => {
+    if (!isEditable()) { setStatus("Only the GM can scan walls.", "error"); return; }
+    void (async () => {
+      const report = scanSceneWalls(await OBR.scene.items.getItems(), wallSegments);
+      showTextReport("Scene walls", report.text);
+      setStatus(`Walls found: ${report.walls} native (${report.blocking} blocking), ${report.extensionKeys.length} other extension data keys.`, "info");
+    })().catch((error) => setStatus(error?.message ?? "Scan failed.", "error"));
   });
 
   ui.syncBtn.addEventListener("click", () => {

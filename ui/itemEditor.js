@@ -8,6 +8,7 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
   const select=(name,label,options,value)=>`<label>${esc(label)}<select name="${name}">${options.map(([k,l])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
   // EMP: a compact row, the protection field only exists while "Electronic" is ticked. Weapons and implants are electronic by default.
   const emp=kind=>{const on=values.electronic??(kind==='implant'||kind==='weapon'),protection=values.empProtection??(kind==='weapon'?10:kind==='implant'?-10:0);return '<div class="od-emp-row"><label class="od-check"><input name="electronic" type="checkbox" '+(on?'checked':'')+'>Electronic: affected by EMP</label><label class="od-emp-protection" '+(on?'':'hidden')+'>EMP protection<input name="empProtection" type="number" min="-99" max="999" step="1" value="'+esc(protection)+'"></label></div>';};
+  const gasBox=()=>checkbox('gasProtection','Gas protection: no Endurance penalty and no Endurance check in gas clouds (worn)',values.gasProtection);
   const thermalBox=()=>checkbox('thermal','Thermal imager: sees through smoke clouds (worn armor, shield or implant; a carried resource)',values.thermal);
   // Every item has its own critical durability (how many critical hits it can take), like armor and shields (their fields are criticalMax / criticalDamage).
   const cdNote='<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is burned out or destroyed.'+(existing.id?' CD taken: critical damage already suffered (GM correction).':'')+'</p>';
@@ -65,6 +66,7 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
     if(form.elements.electronic)values.electronic=form.elements.electronic.checked;
     if(form.elements.leaveZone)values.leaveZone=form.elements.leaveZone.checked;
     if(form.elements.thermal)values.thermal=form.elements.thermal.checked;
+    if(form.elements.gasProtection)values.gasProtection=form.elements.gasProtection.checked;
     const bonuses={attributes:{},skills:{},skillCategories:{}};
     for(const input of form.querySelectorAll('[name^="attr:"],[name^="skill:"]')) {
       const [kind,...key]=input.name.split(':');const value=Number(input.value)||0;if(value)bonuses[kind==='attr'?'attributes':'skills'][key.join(':')]=value;
@@ -104,7 +106,7 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
     }
     if(['armor','shield','implant'].includes(kind)) {
       html+=field('armor','Armor',values.armor??0,'number')+field('criticalMax',kind==='implant'?'Body part CD bonus':'CD',values.criticalMax??1,'number')+(kind==='implant'?'':field('criticalDamage','CD taken',values.criticalDamage??0,'number'))+(kind==='implant'?'<p class="cp-muted">Body part CD bonus: adds to the critical durability (CD) of the body part it is installed in. Equipping does not heal wounds.</p>':'<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is destroyed.</p>')+'<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots · choose allowed parts</legend>'+[['any','Any part'],...parts,...values.slots.filter(key=>key!=='any'&&!parts.some(([k])=>k===key)).map(key=>[key,key])].map(([key,label])=>checkbox('equipmentSlot',label,values.slots.includes(key)).replace('name="equipmentSlot"','name="equipmentSlot" value="'+esc(key)+'"')).join('')+'</fieldset>';
-      html+=thermalBox()+electronics(kind);
+      html+=thermalBox()+gasBox()+electronics(kind);
       if(kind==='implant')html+=checkbox('playerRemovable','Player may equip / remove this implant',values.playerRemovable)+bonusEditor(values.bonuses,true,false)+`<fieldset><legend>Granted abilities · available only while equipped</legend><div data-abilities>${(values.abilities||[]).map(abilityRow).join('')}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
     }
     host.innerHTML=html;

@@ -938,6 +938,7 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     empStrength: int(r.empStrength, 999),
     leaveZone: r.leaveZone === void 0 ? true : r.leaveZone === true,
     thermal: r.thermal === true,
+    gasProtection: r.gasProtection === true,
     cloud: ["smoke", "gas"].includes(r.cloud) ? r.cloud : "",
     blastRadius: num(r.blastRadius, 999),
     blastDamage: int(r.blastDamage, 999),
@@ -6682,7 +6683,10 @@ var isCloudEffectId = (id) => String(id).startsWith("cloud:");
 function thermalActive(odyssey) {
   return (odyssey?.inventory?.items || []).some((i) => i.thermal && !i.offline && i.quantity > 0 && itemActive(i) && (i.kind === "resource" || ["armor", "shield", "implant"].includes(i.kind) && i.equippedPart));
 }
-function cloudBonuses(kind, { thermal = false, obscuring = true } = {}) {
+function gasProtected(odyssey) {
+  return (odyssey?.inventory?.items || []).some((i) => i.gasProtection && i.quantity > 0 && itemActive(i) && ["armor", "shield", "implant"].includes(i.kind) && i.equippedPart);
+}
+function cloudBonuses(kind, { thermal = false, obscuring = true, sealed = false } = {}) {
   const attributes = {}, bonuses = {};
   const add = (part) => {
     for (const [key, value] of Object.entries(part.attributes || {})) attributes[key] = (attributes[key] || 0) + value;
@@ -6691,13 +6695,13 @@ function cloudBonuses(kind, { thermal = false, obscuring = true } = {}) {
     add(OBSCURING);
     bonuses.accuracy = OBSCURING.accuracy;
   }
-  if (TOXIC[kind]) add(TOXIC[kind]);
+  if (TOXIC[kind] && !sealed) add(TOXIC[kind]);
   return { attributes, skills: {}, ...bonuses.accuracy ? { accuracy: bonuses.accuracy } : {} };
 }
 var pointInZone = (point, zone) => Math.hypot(point.x - zone.center.x, point.y - zone.center.y) <= zone.radiusPx;
 var KIND_ORDER = { gas: 0, smoke: 1 };
 function desiredCloudEffects(center, odyssey, zones) {
-  const thermal = thermalActive(odyssey);
+  const thermal = thermalActive(odyssey), sealed = gasProtected(odyssey);
   const inside = zones.filter((zone) => isCloudKind(zone.kind) && pointInZone(center, zone)).sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || String(a.id).localeCompare(String(b.id)));
   return inside.map((zone, index) => ({
     id: cloudEffectId(zone.id),
@@ -6705,7 +6709,8 @@ function desiredCloudEffects(center, odyssey, zones) {
     kind: zone.kind,
     name: CLOUDS[zone.kind].label,
     thermal,
-    bonuses: cloudBonuses(zone.kind, { thermal, obscuring: index === 0 })
+    sealed,
+    bonuses: cloudBonuses(zone.kind, { thermal, obscuring: index === 0, sealed })
   }));
 }
 function reconcileCloudEffects(effects, desired) {
@@ -6715,6 +6720,7 @@ function reconcileCloudEffects(effects, desired) {
   const key = (list) => JSON.stringify([...list].sort((a, b) => a.id.localeCompare(b.id)).map((e) => [e.id, e.name, e.bonuses]));
   return { effects: [...effects.filter((e) => !isCloud(e)), ...entries], entered, changed: key(before) !== key(entries) };
 }
+var blindFromClouds = (desired) => desired.length > 0 && !desired[0].thermal;
 
 // ui/descriptions.js
 var escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -6776,7 +6782,7 @@ function inventoryView(tracker, gm, recipients = []) {
   const edit = (type, id) => gm ? `<button type="button" data-od-action="duplicate-entry" data-entry-type="${type}" data-id="${esc2(id)}">Duplicate</button><button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Edit item">\u270E</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Remove item">\xD7</button>` : "";
   const empPills = (m, isWeapon = false) => {
     const hpMax = Number(m.hp) || 0, hpPill = (m.kind === "implant" || isWeapon) && hpMax ? '<span class="cp-pill' + ((m.hpDamage || 0) >= hpMax ? " bad" : "") + '" title="Critical durability: how many critical hits it can take">CD ' + Math.max(0, hpMax - (m.hpDamage || 0)) + "/" + hpMax + "</span>" : "";
-    return (m.thermal ? '<span class="cp-pill" title="Thermal imager: sees through smoke clouds">Thermal</span>' : "") + (m.electronic ? '<span class="cp-pill" title="Electronic: affected by EMP">\u26A1 EMP ' + (m.empProtection || 0) + "</span>" : "") + hpPill + (m.offline ? '<span class="cp-pill bad">' + (m.offline === "burned" ? "Burned out" : "Offline" + (m.offlineNote ? " \xB7 " + esc2(m.offlineNote) : "")) + "</span>" : "");
+    return (m.gasProtection ? '<span class="cp-pill" title="Gas protection: no Endurance penalty or check in gas clouds">Gas-proof</span>' : "") + (m.thermal ? '<span class="cp-pill" title="Thermal imager: sees through smoke clouds">Thermal</span>' : "") + (m.electronic ? '<span class="cp-pill" title="Electronic: affected by EMP">\u26A1 EMP ' + (m.empProtection || 0) + "</span>" : "") + hpPill + (m.offline ? '<span class="cp-pill bad">' + (m.offline === "burned" ? "Burned out" : "Offline" + (m.offlineNote ? " \xB7 " + esc2(m.offlineNote) : "")) + "</span>" : "");
   };
   const restoreBtn = (type, id, m) => {
     if (!gm) return "";
@@ -6877,7 +6883,7 @@ function captureBlueprint(tracker, type, id) {
     }
   } else {
     values = {};
-    for (const key of ["kind", "name", "description", "armor", "criticalMax", "playerRemovable", "slots", "subtype", "healCritical", "abilities", "bonuses", "blastRadius", "blastDamage", "blastPenetration", "effectDuration", "electronic", "empProtection", "empStrength", "hp", "leaveZone", "thermal", "cloud"]) if (entry[key] !== void 0) values[key] = structuredClone(entry[key]);
+    for (const key of ["kind", "name", "description", "armor", "criticalMax", "playerRemovable", "slots", "subtype", "healCritical", "abilities", "bonuses", "blastRadius", "blastDamage", "blastPenetration", "effectDuration", "electronic", "empProtection", "empStrength", "hp", "leaveZone", "thermal", "gasProtection", "cloud"]) if (entry[key] !== void 0) values[key] = structuredClone(entry[key]);
     values.quantity = 1;
     values.criticalDamage = 0;
     values.slots ?? (values.slots = [entry.slot || "any"]);
@@ -7296,6 +7302,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     const on = values.electronic ?? (kind === "implant" || kind === "weapon"), protection = values.empProtection ?? (kind === "weapon" ? 10 : kind === "implant" ? -10 : 0);
     return '<div class="od-emp-row"><label class="od-check"><input name="electronic" type="checkbox" ' + (on ? "checked" : "") + '>Electronic: affected by EMP</label><label class="od-emp-protection" ' + (on ? "" : "hidden") + '>EMP protection<input name="empProtection" type="number" min="-99" max="999" step="1" value="' + esc2(protection) + '"></label></div>';
   };
+  const gasBox = () => checkbox("gasProtection", "Gas protection: no Endurance penalty and no Endurance check in gas clouds (worn)", values.gasProtection);
   const thermalBox = () => checkbox("thermal", "Thermal imager: sees through smoke clouds (worn armor, shield or implant; a carried resource)", values.thermal);
   const cdNote = '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is burned out or destroyed.' + (existing.id ? " CD taken: critical damage already suffered (GM correction)." : "") + "</p>";
   const electronics = (kind) => {
@@ -7385,6 +7392,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     if (form.elements.electronic) values.electronic = form.elements.electronic.checked;
     if (form.elements.leaveZone) values.leaveZone = form.elements.leaveZone.checked;
     if (form.elements.thermal) values.thermal = form.elements.thermal.checked;
+    if (form.elements.gasProtection) values.gasProtection = form.elements.gasProtection.checked;
     const bonuses = { attributes: {}, skills: {}, skillCategories: {} };
     for (const input of form.querySelectorAll('[name^="attr:"],[name^="skill:"]')) {
       const [kind, ...key] = input.name.split(":");
@@ -7429,7 +7437,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     }
     if (["armor", "shield", "implant"].includes(kind)) {
       html += field("armor", "Armor", values.armor ?? 0, "number") + field("criticalMax", kind === "implant" ? "Body part CD bonus" : "CD", values.criticalMax ?? 1, "number") + (kind === "implant" ? "" : field("criticalDamage", "CD taken", values.criticalDamage ?? 0, "number")) + (kind === "implant" ? '<p class="cp-muted">Body part CD bonus: adds to the critical durability (CD) of the body part it is installed in. Equipping does not heal wounds.</p>' : '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is destroyed.</p>') + '<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots \xB7 choose allowed parts</legend>' + [["any", "Any part"], ...parts, ...values.slots.filter((key) => key !== "any" && !parts.some(([k]) => k === key)).map((key) => [key, key])].map(([key, label]) => checkbox("equipmentSlot", label, values.slots.includes(key)).replace('name="equipmentSlot"', 'name="equipmentSlot" value="' + esc2(key) + '"')).join("") + "</fieldset>";
-      html += thermalBox() + electronics(kind);
+      html += thermalBox() + gasBox() + electronics(kind);
       if (kind === "implant") html += checkbox("playerRemovable", "Player may equip / remove this implant", values.playerRemovable) + bonusEditor(values.bonuses, true, false) + `<fieldset><legend>Granted abilities \xB7 available only while equipped</legend><div data-abilities>${(values.abilities || []).map(abilityRow).join("")}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
     }
     host.innerHTML = html;
@@ -12153,17 +12161,41 @@ async function applyCloudOverlays() {
   });
   if (add.length) await lib_default.scene.local.addItems(add);
 }
+var SS_BLIND_KEY = "com.battle-system.smoke/visionBlind";
+var SS_HAS_VISION_KEY = "com.battle-system.smoke/hasVision";
+var CLOUD_BLIND_MARK = "com.codex.body-hp/cloud-blind";
+async function syncCloudBlindness(token, shouldBlind) {
+  const meta = token.metadata || {}, mark = meta[CLOUD_BLIND_MARK], blind = meta[SS_BLIND_KEY] === true;
+  if (shouldBlind && meta[SS_HAS_VISION_KEY] === true) {
+    if (blind && !mark) return;
+    if (blind && mark) return;
+    await queueTrackerWrite(token.id, () => lib_default.scene.items.updateItems([token.id], (items) => {
+      for (const item of items) {
+        if (item.metadata[SS_BLIND_KEY] !== true) item.metadata[CLOUD_BLIND_MARK] = { was: false };
+        item.metadata[SS_BLIND_KEY] = true;
+      }
+    }));
+  } else if (!shouldBlind && mark) {
+    await queueTrackerWrite(token.id, () => lib_default.scene.items.updateItems([token.id], (items) => {
+      for (const item of items) {
+        if (item.metadata[SS_BLIND_KEY] === true) item.metadata[SS_BLIND_KEY] = item.metadata[CLOUD_BLIND_MARK]?.was === true;
+        delete item.metadata[CLOUD_BLIND_MARK];
+      }
+    }));
+  }
+}
 async function reconcileCloudEffectsOnScene() {
   if (playerRole !== "GM") return;
   const zones = cloudZones(sceneItems);
   const tokens = characterListCache.filter((t) => !getTrackerData(t).odyssey.vehicle?.enabled);
-  if (!zones.length && !tokens.some((t) => (getTrackerData(t).odyssey.effects || []).some((e) => isCloudEffectId(e.id)))) return;
+  if (!zones.length && !tokens.some((t) => (getTrackerData(t).odyssey.effects || []).some((e) => isCloudEffectId(e.id)) || t.metadata?.[CLOUD_BLIND_MARK])) return;
   for (const token of tokens) {
     const data = getTrackerData(token), center = zones.length ? await tokenCenter(token) : { x: 0, y: 0 };
     const desired = zones.length ? desiredCloudEffects(center, data.odyssey, zones) : [];
+    await syncCloudBlindness(token, blindFromClouds(desired));
     const plan = reconcileCloudEffects(data.odyssey.effects || [], desired);
     if (!plan.changed) continue;
-    const checks = plan.entered.filter((e) => CLOUDS[e.kind].check).map((entered) => {
+    const checks = plan.entered.filter((e) => CLOUDS[e.kind].check && !e.sealed).map((entered) => {
       const preview = structuredClone(data);
       preview.odyssey.effects = plan.effects;
       const endurance = effectiveOdyssey(preview.odyssey).attributes.Endurance ?? 0;

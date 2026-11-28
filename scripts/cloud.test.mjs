@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {thermalActive,cloudBonuses,desiredCloudEffects,reconcileCloudEffects,pointInZone,cloudEffectId,isCloudKind,OBSCURING} from '../cloud.js';
+import {thermalActive,gasProtected,blindFromClouds,cloudBonuses,desiredCloudEffects,reconcileCloudEffects,pointInZone,cloudEffectId,isCloudKind,OBSCURING} from '../cloud.js';
 import {effectiveOdyssey,normalizeEffects,normalizeBonuses} from '../characterRules.js';
 import {effectChips} from '../ui/characterView.js';
 let n=0;const test=(name,fn)=>{fn();n++;console.log('PASS',name);};
@@ -40,6 +40,24 @@ test('Overlapping clouds do not stack the sight penalties: they ride on one clou
   eff=desiredCloudEffects(at,odyssey(),[smokeA]);assert.equal(eff[0].bonuses.accuracy,-50);
   // a thermal imager: nobody carries sight penalties, gas still poisons
   eff=desiredCloudEffects(at,odyssey([gear()]),[smokeA,gas1]);assert.deepEqual(eff.map(e=>[e.kind,e.bonuses.accuracy??0,e.bonuses.attributes.Endurance??0]),[['gas',0,-5],['smoke',0,0]]);
+});
+test('Gas protection: worn armor, shield or implant with the flag; physical, so EMP does not switch it off; a destroyed plate stops it',()=>{
+  const suit=over=>({id:'s',name:'Sealed suit',kind:'armor',quantity:1,equippedPart:'Torso',gasProtection:true,criticalMax:3,criticalDamage:0,offline:'',...over});
+  assert.equal(gasProtected(odyssey([suit()])),true);assert.equal(gasProtected(odyssey([suit({kind:'shield'})])),true);assert.equal(gasProtected(odyssey([suit({kind:'implant',criticalMax:0})])),true);
+  assert.equal(gasProtected(odyssey([suit({offline:'burned'})])),true,'not an electronic function');
+  assert.equal(gasProtected(odyssey([suit({equippedPart:''})])),false);assert.equal(gasProtected(odyssey([suit({criticalDamage:3})])),false);assert.equal(gasProtected(odyssey([suit({quantity:0})])),false);
+  assert.equal(gasProtected(odyssey([suit({gasProtection:false})])),false);assert.equal(gasProtected(odyssey([suit({kind:'resource'})])),false,'worn gear only');assert.equal(gasProtected(undefined),false);
+  // in gas: no Endurance penalty; the sight penalties stay (they are not poison); thermal + sealed leaves nothing
+  assert.deepEqual(cloudBonuses('gas',{sealed:true}),{attributes:{Perception:-5,Reaction:-5},skills:{},accuracy:-50});
+  assert.deepEqual(cloudBonuses('gas',{sealed:true,thermal:true}),{attributes:{},skills:{}});assert.deepEqual(cloudBonuses('smoke',{sealed:true}),cloudBonuses('smoke'));
+  const eff=desiredCloudEffects({x:0,y:0},odyssey([suit()]),[zone('g',0,0,10,'gas')]);assert.deepEqual([eff[0].sealed,eff[0].bonuses.attributes.Endurance],[true,undefined]);
+  assert.equal(desiredCloudEffects({x:0,y:0},odyssey(),[zone('g',0,0,10,'gas')])[0].sealed,false);
+});
+test('A character in a cloud is made blind unless a thermal imager works',()=>{
+  const smoke=zone('a',0,0,10);
+  assert.equal(blindFromClouds([]),false);assert.equal(blindFromClouds(desiredCloudEffects({x:0,y:0},odyssey(),[smoke])),true);
+  assert.equal(blindFromClouds(desiredCloudEffects({x:0,y:0},odyssey([gear()]),[smoke])),false);assert.equal(blindFromClouds(desiredCloudEffects({x:99,y:0},odyssey(),[smoke])),false);
+  assert.equal(blindFromClouds(desiredCloudEffects({x:0,y:0},odyssey([gear({offline:'offline'})]),[smoke,zone('g',0,0,10,'gas')])),true);// the imager is knocked out
 });
 test('Reconcile adds effects on entering, removes them on leaving, updates them when thermal changes, keeps other effects and is idempotent',()=>{
   const mine=[{id:'stim',name:'Stim',bonuses:{attributes:{Agility:1},skills:{}}}];

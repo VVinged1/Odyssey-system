@@ -16,10 +16,15 @@ try{
  await page.addInitScript(()=>{globalThis.odysseyInitialInventory={version:5,magazines:[],items:[
   {id:'smoke',name:'Smoke',kind:'consumable',subtype:'grenade',quantity:9,blastRadius:2,cloud:'smoke'},
   {id:'gas',name:'Gas',kind:'consumable',subtype:'grenade',quantity:9,blastRadius:2,cloud:'gas'},
-  {id:'visor',name:'Thermal visor',kind:'armor',quantity:1,equippedPart:'',slots:['any'],armor:0,criticalMax:2,thermal:true}]};});
+  {id:'visor',name:'Thermal visor',kind:'armor',quantity:1,equippedPart:'',slots:['any'],armor:0,criticalMax:2,thermal:true},
+  {id:'suit',name:'Sealed suit',kind:'armor',quantity:1,equippedPart:'',slots:['any'],armor:0,criticalMax:2,gasProtection:true}]};});
  await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.locator('[data-od-action="add-item"]').waitFor({state:'attached'});
  const set=(id,fn)=>page.evaluate(([id,src])=>{const o=window.odysseyTest.data(id).odyssey;new Function('o','window',src)(o,window);window.odysseyTest.refresh();},[id,fn]);
  await set('enemy',"o.attributes.Endurance=12");
+ // Both tokens have Smoke & Spectre vision; the hero is also blind by the GM's own choice later.
+ await page.evaluate(()=>{for(const id of ['hero','enemy'])window.odysseyTest.state.items.find(i=>i.id===id).metadata['com.battle-system.smoke/hasVision']=true;window.odysseyTest.refresh();});
+ const blind=id=>page.evaluate(id=>{const m=window.odysseyTest.state.items.find(i=>i.id===id).metadata;return [m['com.battle-system.smoke/visionBlind']===true,!!m['com.codex.body-hp/cloud-blind']];},id);
+ const waitBlind=(id,value)=>page.waitForFunction(([id,value])=>window.odysseyTest.state.items.find(i=>i.id===id).metadata['com.battle-system.smoke/visionBlind']===value,[id,value]);
  const effects=id=>page.evaluate(id=>(window.odysseyTest.data(id).odyssey.effects||[]).filter(e=>e.id.startsWith('cloud:')).map(e=>({id:e.id,name:e.name,bonuses:e.bonuses,duration:e.duration})),id);
  const waitEffects=(id,count)=>page.waitForFunction(([id,count])=>(window.odysseyTest.data(id).odyssey.effects||[]).filter(e=>e.id.startsWith('cloud:')).length===count,[id,count]);
  const overlays=()=>page.evaluate(()=>window.odysseyTest.state.local.filter(i=>i.metadata&&i.metadata['com.codex.body-hp/cloud-overlay']).map(i=>({zone:i.metadata['com.codex.body-hp/cloud-overlay'].zone,opacity:i.fillOpacity,color:i.fillColor,layer:i.layer,z:i.zIndex,w:i.width,x:i.position.x,y:i.position.y,disableHit:i.disableHit})));
@@ -33,16 +38,22 @@ try{
  const [zone]=await zones();assert.deepEqual([zone.kind,zone.meta.radiusPx,zone.meta.center],['smoke',200,{x:350,y:100}]);
  let fx=await effects('enemy');assert.deepEqual([fx[0].id,fx[0].name,fx[0].duration],['cloud:'+zone.id,'Smoke cloud','while in the cloud']);assert.deepEqual(fx[0].bonuses,{attributes:{Perception:-5,Reaction:-5},skills:{},accuracy:-50});
  assert.deepEqual(await effects('hero'),[]);
+ await waitBlind('enemy',true);assert.deepEqual(await blind('enemy'),[true,true],'inside smoke the token is Blind (and we remember we did it)');assert.deepEqual(await blind('hero'),[false,false],'outside: untouched');
  // The chip shows it; the effective sheet carries the penalties.
  // ---- Walking out removes the effect, walking back in restores it.
- await set('enemy',"window.odysseyTest.state.items.find(i=>i.id==='enemy').position.x=1500");await waitEffects('enemy',0);
- await set('enemy',"window.odysseyTest.state.items.find(i=>i.id==='enemy').position.x=400");await waitEffects('enemy',1);// 50 px from the centre
+ await set('enemy',"window.odysseyTest.state.items.find(i=>i.id==='enemy').position.x=1500");await waitEffects('enemy',0);await waitBlind('enemy',false);assert.deepEqual(await blind('enemy'),[false,false],'sight and the marker are given back');
+ await set('enemy',"window.odysseyTest.state.items.find(i=>i.id==='enemy').position.x=400");await waitEffects('enemy',1);await waitBlind('enemy',true);// 50 px from the centre
+ await page.evaluate(()=>{window.odysseyTest.state.items.find(i=>i.id==='hero').metadata['com.battle-system.smoke/visionBlind']=true;});// the GM blinded the hero by hand
  await set('hero',"window.odysseyTest.state.items.find(i=>i.id==='hero').position.x=550");await waitEffects('hero',1);// 200 px: exactly on the edge counts as inside
- await set('hero',"window.odysseyTest.state.items.find(i=>i.id==='hero').position.x=100");await waitEffects('hero',0);
+ await page.waitForTimeout(500);assert.deepEqual(await blind('hero'),[true,false],'already blind: no marker is added');
+ await set('hero',"window.odysseyTest.state.items.find(i=>i.id==='hero').position.x=100");await waitEffects('hero',0);await page.waitForTimeout(500);assert.deepEqual(await blind('hero'),[true,false],'a hand-made Blind is never undone');
+ await page.evaluate(()=>{window.odysseyTest.state.items.find(i=>i.id==='hero').metadata['com.battle-system.smoke/visionBlind']=false;window.odysseyTest.refresh();});
  // ---- A thermal imager cancels the smoke: the effect stays (same cloud) but has nothing in it.
  await set('enemy',"o.inventory.items.find(i=>i.id==='visor').equippedPart='Head'");
  await page.waitForFunction(()=>{const e=(window.odysseyTest.data('enemy').odyssey.effects||[]).find(e=>e.id.startsWith('cloud:'));return e&&!e.bonuses.accuracy&&!Object.keys(e.bonuses.attributes).length;});
- await set('enemy',"o.inventory.items.find(i=>i.id==='visor').offline='offline'");// EMP knocks the imager out: the smoke bites again
+ await waitBlind('enemy',false);assert.deepEqual(await blind('enemy'),[false,false],'a working thermal imager: no Blind');
+ await set('enemy',"o.inventory.items.find(i=>i.id==='visor').offline='offline'");await waitBlind('enemy',true);// knocked out by EMP: blind again
+// EMP knocks the imager out: the smoke bites again
  await page.waitForFunction(()=>{const e=(window.odysseyTest.data('enemy').odyssey.effects||[]).find(e=>e.id.startsWith('cloud:'));return e&&e.bonuses.accuracy===-50;});
  await set('enemy',"o.inventory.items.find(i=>i.id==='visor').offline='';o.inventory.items.find(i=>i.id==='visor').equippedPart=''");await page.waitForFunction(()=>{const e=(window.odysseyTest.data('enemy').odyssey.effects||[]).find(e=>e.id.startsWith('cloud:'));return e&&e.bonuses.accuracy===-50;});
  // ---- The overlay: see-through for the GM, opaque for a player without an imager, see-through again with one.
@@ -70,6 +81,18 @@ try{
  // With a thermal imager the gas keeps its toxic part only.
  await set('enemy',"o.inventory.items.find(i=>i.id==='visor').equippedPart='Head'");
  await page.waitForFunction(()=>{const g=(window.odysseyTest.data('enemy').odyssey.effects||[]).find(e=>e.name==='Gas cloud');return g&&!g.bonuses.accuracy&&g.bonuses.attributes.Endurance===-5&&!g.bonuses.attributes.Perception;});
+ // ---- Gas protection: a sealed suit means no Endurance penalty and no check (the sight penalties stay).
+ await set('enemy',"o.inventory.items.find(i=>i.id==='visor').equippedPart=''");await page.waitForFunction(()=>{const g=(window.odysseyTest.data('enemy').odyssey.effects||[]).find(e=>e.name==='Gas cloud');return g&&g.bonuses.accuracy===-50;});
+ await set('enemy',"o.inventory.items.find(i=>i.id==='suit').equippedPart='Torso'");
+ await page.waitForFunction(()=>{const g=(window.odysseyTest.data('enemy').odyssey.effects||[]).find(e=>e.name==='Gas cloud');return g&&g.bonuses.attributes.Endurance===undefined&&g.bonuses.accuracy===-50;});
+ await page.evaluate(()=>{Math.random=()=>0.9;});
+ await set('enemy',"window.odysseyTest.state.items.find(i=>i.id==='enemy').position.x=1500");await waitEffects('enemy',0);
+ await set('enemy',"window.odysseyTest.state.items.find(i=>i.id==='enemy').position.x=400");await waitEffects('enemy',2);await page.waitForTimeout(800);
+ assert.equal((await log()).filter(e=>/enters the gas cloud/.test(e.title)).length,2,'a gas-proof character rolls no Endurance check');
+ await set('enemy',"o.inventory.items.find(i=>i.id==='suit').criticalDamage=2");// the suit is destroyed: the poison gets through (no new check: still inside)
+ await page.waitForFunction(()=>{const g=(window.odysseyTest.data('enemy').odyssey.effects||[]).find(e=>e.name==='Gas cloud');return g&&g.bonuses.attributes.Endurance===-5;});
+ await set('enemy',"o.inventory.items.find(i=>i.id==='suit').criticalDamage=0;o.inventory.items.find(i=>i.id==='suit').equippedPart=''");
+ await page.waitForFunction(()=>{const g=(window.odysseyTest.data('enemy').odyssey.effects||[]).find(e=>e.name==='Gas cloud');return g&&g.bonuses.attributes.Endurance===-5;});
  // ---- Accuracy: a character in a cloud attacks with -50 (the hero steps in; the attack log shows the row and the 50 penalty).
  await set('enemy',"o.inventory.items.find(i=>i.id==='visor').equippedPart=''");
  await set('hero',"window.odysseyTest.state.items.find(i=>i.id==='hero').position.x=350");await waitEffects('hero',2);
@@ -81,6 +104,6 @@ try{
  const attackLog=(await log()).find(e=>/attacks/.test(e.title)).body;assert.ok(attackLog.includes('Effect accuracy (cloud…)')&&/- 50 =/.test(attackLog),attackLog);
  // ---- Removing the areas removes the effects and the overlays everywhere.
  await page.locator('#zonesBtn').click();await page.locator('dialog.od-zones-dialog[open]').waitFor();await page.locator('dialog [data-zone-remove-all]').click();await page.waitForFunction(()=>document.querySelectorAll('dialog.od-zones-dialog .od-zone-row').length===0);
- await waitEffects('enemy',0);await waitEffects('hero',0);await page.waitForFunction(()=>!window.odysseyTest.state.local.some(i=>i.metadata&&i.metadata['com.codex.body-hp/cloud-overlay']));
- assert.deepEqual(errors,[]);console.log('Clouds passed: smoke/gas effects follow the area, thermal and EMP, gas check on entry, overlays by viewer, accuracy in attacks, cleanup.');
+ await waitEffects('enemy',0);await waitEffects('hero',0);await waitBlind('enemy',false);await waitBlind('hero',false);assert.deepEqual(await blind('enemy'),[false,false]);assert.deepEqual(await blind('hero'),[false,false]);await page.waitForFunction(()=>!window.odysseyTest.state.local.some(i=>i.metadata&&i.metadata['com.codex.body-hp/cloud-overlay']));
+ assert.deepEqual(errors,[]);console.log('Clouds passed: smoke/gas effects follow the area, S&S Blind inside (restored, never undone by hand), gas-proof suits, thermal and EMP, gas check on entry, overlays by viewer, accuracy in attacks, cleanup.');
 }catch(error){console.error(error);process.exitCode=1;}finally{await browser.close();server.close();}

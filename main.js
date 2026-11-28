@@ -10,7 +10,7 @@ import {createTargetDistance} from './targetDistance.js';
 import {arrangeCombatPanels} from './ui/combatLayout.js';
 import {installCompactButtons} from './ui/compactButtons.js';
 import {transferEntry} from './transfer.js';
-import {CLOUDS,isCloudKind,desiredCloudEffects,reconcileCloudEffects,thermalActive,isCloudEffectId} from './cloud.js';
+import {CLOUDS,isCloudKind,desiredCloudEffects,reconcileCloudEffects,thermalActive,isCloudEffectId,blindFromClouds} from './cloud.js';
 import {effectiveOdyssey,ATTRIBUTES,ARMOR_TRAINING,partWounds,adjustPartWound,useItemOnTracker,absorbEquipmentCritical,setCombinedPartHp,setCombinedPartMax,reconcileEquipment} from './characterRules.js';
 import { compactHud } from "./ui/compactHud.js";
 import { attributeCards, skillCards, effectChips } from "./ui/characterView.js";
@@ -5182,19 +5182,38 @@ async function applyCloudOverlays() {
   });
   if (add.length) await OBR.scene.local.addItems(add);
 }
+// Smoke & Spectre's per-token "Blind" setting ("Temporarily disables this token's sight while preserving all other vision settings").
+// Inside a cloud without a working thermal imager the token is made blind; we remember that WE did it, so a token the GM blinded by
+// hand is never un-blinded, and everything is put back when the character leaves or the area is removed.
+const SS_BLIND_KEY = "com.battle-system.smoke/visionBlind", SS_HAS_VISION_KEY = "com.battle-system.smoke/hasVision", CLOUD_BLIND_MARK = "com.codex.body-hp/cloud-blind";
+async function syncCloudBlindness(token, shouldBlind) {
+  const meta = token.metadata || {}, mark = meta[CLOUD_BLIND_MARK], blind = meta[SS_BLIND_KEY] === true;
+  if (shouldBlind && meta[SS_HAS_VISION_KEY] === true) {
+    if (blind && !mark) return;   // already blind by the GM's own choice
+    if (blind && mark) return;    // already done
+    await queueTrackerWrite(token.id, () => OBR.scene.items.updateItems([token.id], (items) => {
+      for (const item of items) { if (item.metadata[SS_BLIND_KEY] !== true) item.metadata[CLOUD_BLIND_MARK] = { was: false }; item.metadata[SS_BLIND_KEY] = true; }
+    }));
+  } else if (!shouldBlind && mark) {
+    await queueTrackerWrite(token.id, () => OBR.scene.items.updateItems([token.id], (items) => {
+      for (const item of items) { if (item.metadata[SS_BLIND_KEY] === true) item.metadata[SS_BLIND_KEY] = item.metadata[CLOUD_BLIND_MARK]?.was === true; delete item.metadata[CLOUD_BLIND_MARK]; }
+    }));
+  }
+}
 // GM only: effects follow the character in and out of the clouds.
 async function reconcileCloudEffectsOnScene() {
   if (playerRole !== "GM") return;
   const zones = cloudZones(sceneItems);
   const tokens = characterListCache.filter((t) => !getTrackerData(t).odyssey.vehicle?.enabled);
-  if (!zones.length && !tokens.some((t) => (getTrackerData(t).odyssey.effects || []).some((e) => isCloudEffectId(e.id)))) return;
+  if (!zones.length && !tokens.some((t) => (getTrackerData(t).odyssey.effects || []).some((e) => isCloudEffectId(e.id)) || t.metadata?.[CLOUD_BLIND_MARK])) return;
   for (const token of tokens) {
     const data = getTrackerData(token), center = zones.length ? await tokenCenter(token) : { x: 0, y: 0 };
     const desired = zones.length ? desiredCloudEffects(center, data.odyssey, zones) : [];
+    await syncCloudBlindness(token, blindFromClouds(desired));
     const plan = reconcileCloudEffects(data.odyssey.effects || [], desired);
     if (!plan.changed) continue;
     // Gas: an Endurance check when walking in, made with the cloud's penalties already applied. Rolled once, outside the updater.
-    const checks = plan.entered.filter((e) => CLOUDS[e.kind].check).map((entered) => {
+    const checks = plan.entered.filter((e) => CLOUDS[e.kind].check && !e.sealed).map((entered) => { // a gas-proof suit: no check
       const preview = structuredClone(data); preview.odyssey.effects = plan.effects;
       const endurance = effectiveOdyssey(preview.odyssey).attributes.Endurance ?? 0;
       return { entered, endurance, result: rollCharacterCheck(endurance, 0) };

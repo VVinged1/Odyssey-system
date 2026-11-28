@@ -561,6 +561,11 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     slot: text(r.slot || "any", 40),
     criticalMax: int(r.criticalMax, 999),
     criticalDamage: int(r.criticalDamage, int(r.criticalMax, 999)),
+    electronic: r.electronic === void 0 ? r.kind === "implant" : r.electronic === true,
+    empProtection: Math.max(-99, Math.min(999, Math.trunc(Number(r.empProtection) || 0))),
+    offline: ["offline", "burned"].includes(r.offline) ? r.offline : "",
+    offlineNote: text(r.offlineNote, 80),
+    empStrength: int(r.empStrength, 999),
     blastRadius: num(r.blastRadius, 999),
     blastDamage: int(r.blastDamage, 999),
     blastPenetration: Math.max(-99, Math.min(99, Math.trunc(Number(r.blastPenetration) || 0))),
@@ -4061,6 +4066,7 @@ var DEFAULT_TRACKER_DATA = {
     inventory: { version: 3, items: [], magazines: [], baseArmor: {}, baseMax: {} },
     effects: [],
     preferences: { parryMode: "off" },
+    empShield: 0,
     ammunition: [],
     weapons: {
       melee: [],
@@ -4207,6 +4213,7 @@ function sanitizeOdysseyData(raw) {
   next.ammunition = sanitizeAmmunition(raw.ammunition);
   next.inventory = normalizeInventory(raw.inventory, next.weapons.ranged, "", next.skillLabels);
   next.effects = normalizeEffects(raw.effects);
+  next.empShield = clamp(Math.trunc(Number(raw.empShield) || 0), -99, 999);
   if (raw.vehicle?.enabled) next.vehicle = { enabled: true, pilotTokenId: String(raw.vehicle.pilotTokenId || "").trim().slice(0, 120) };
   next.preferences = { parryMode: ["off", "1", "2", "3", "4", "5"].includes(raw.preferences?.parryMode) ? raw.preferences.parryMode : "off" };
   for (const [key, label] of Object.entries(ARMOR_TRAINING)) {
@@ -4226,6 +4233,10 @@ function sanitizeWeapons(raw, ranged = false) {
     description: String(item.description || "").trim().slice(0, 2e3),
     damage: clamp(Number(item.damage ?? 0) || 0, -999, 999),
     accuracy: clamp(Number(item.accuracy ?? 0) || 0, -999, 999),
+    electronic: item.electronic === true,
+    empProtection: clamp(Math.trunc(Number(item.empProtection) || 0), -99, 999),
+    offline: ["offline", "burned"].includes(item.offline) ? item.offline : "",
+    offlineNote: String(item.offlineNote || "").trim().slice(0, 80),
     ...ranged ? { ...Object.hasOwn(item, "magazineId") ? { magazineId: String(item.magazineId || "") } : {}, ...sanitizeMagazine(item), id: String(item.id || `legacy-ranged-${index}`) } : {}
   })).slice(0, 20);
 }

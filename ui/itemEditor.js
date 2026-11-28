@@ -4,8 +4,9 @@ import { ATTRIBUTES } from '../characterRules.js';
 export const ITEM_TYPES=[['consumable','Usable'],['resource','Resource'],['ammo','Ammunition'],['magazine','Magazine'],['weapon','Weapon'],['armor','Armor'],['shield','Shield'],['implant','Implant']];
 export function itemEditor({existing={},type='resource',skills=[],parts=[],ammunition=[],magazines=[]}) {
   const dialog=document.createElement('dialog');dialog.className='od-dialog od-item-editor';
-  const field=(name,label,value='',inputType='text',max=999)=>`<label>${esc(label)}<input name="${name}" type="${inputType}" value="${esc(value)}" ${inputType==='number'?`min="${['damage','accuracy','penetration','abilityAccuracy'].includes(name)||name.startsWith('abilityAttr:')||name==='abilityBonusValue'?-999:0}" max="${max}" step="1"`:'maxlength="120"'}></label>`;
+  const field=(name,label,value='',inputType='text',max=999)=>`<label>${esc(label)}<input name="${name}" type="${inputType}" value="${esc(value)}" ${inputType==='number'?`min="${['damage','accuracy','penetration','abilityAccuracy','empProtection'].includes(name)||name.startsWith('abilityAttr:')||name==='abilityBonusValue'?-999:0}" max="${max}" step="1"`:'maxlength="120"'}></label>`;
   const select=(name,label,options,value)=>`<label>${esc(label)}<select name="${name}">${options.map(([k,l])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
+  const emp=kind=>checkbox('electronic','Electronic: affected by EMP',values.electronic??kind==='implant')+field('empProtection','EMP protection · negative = vulnerable',values.empProtection??0,'number');
   const checkbox=(name,label,checked)=>`<label class="od-check"><input name="${name}" type="checkbox" ${checked?'checked':''}>${esc(label)}</label>`;
   const values={...existing,kind:type,acceptsMagazines:existing.acceptsMagazines!==false};
   values.slots??=[existing.slot||'any'];
@@ -50,6 +51,7 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
     if(form.querySelector('[name="magazineCompatible"]'))values.acceptedMagazineIds=[...form.querySelectorAll('[name="magazineCompatible"]:checked')].map(e=>e.value);
     if(form.querySelector('[data-equipment-slots]'))values.slots=[...form.querySelectorAll('[name="equipmentSlot"]:checked')].map(e=>e.value);
     values.playerRemovable=!!form.elements.playerRemovable?.checked;
+    if(form.elements.electronic)values.electronic=form.elements.electronic.checked;
     const bonuses={attributes:{},skills:{},skillCategories:{}};
     for(const input of form.querySelectorAll('[name^="attr:"],[name^="skill:"]')) {
       const [kind,...key]=input.name.split(':');const value=Number(input.value)||0;if(value)bonuses[kind==='attr'?'attributes':'skills'][key.join(':')]=value;
@@ -70,14 +72,14 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
       if(values.subtype==='stim')html+=bonusEditor(values.bonuses,false);
       if(!values.subtype||values.subtype==='grenade') {
         const num=(name,label,value,{min=0,step=1}={})=>'<label>'+label+'<input name="'+name+'" type="number" min="'+min+'" max="999" step="'+step+'" value="'+esc(value??0)+'"></label>';
-        html+=num('blastRadius','Blast radius · m',values.blastRadius??3,{step:0.5})+num('blastDamage','Damage to Torso · 0 = none',values.blastDamage??0)+num('blastPenetration','Armor penetration',values.blastPenetration??0,{min:-99})+'<label>Effect duration · note<input name="effectDuration" maxlength="80" value="'+esc(values.effectDuration||'')+'" placeholder="e.g. 3 rounds"></label>'+'<p class="cp-muted">Thrown at a spot on the map; everyone in the radius is hit: 100% in the inner third, 50% in the middle third, 25% in the outer third. Damage hits the Torso (armor reduced by penetration). Set “Use skill” above (e.g. Throwing) for the throw check, d100 + skill vs a difficulty by distance: up to 5 m none, 5–15 m d100, beyond that d100 +1 per metre over 15. Without a skill the grenade always lands on target with no criticals.</p>';
+        html+=num('blastRadius','Blast radius · m',values.blastRadius??3,{step:0.5})+num('blastDamage','Damage to Torso · 0 = none',values.blastDamage??0)+num('empStrength','EMP strength · 0 = no EMP',values.empStrength??0)+num('blastPenetration','Armor penetration',values.blastPenetration??0,{min:-99})+'<label>Effect duration · note<input name="effectDuration" maxlength="80" value="'+esc(values.effectDuration||'')+'" placeholder="e.g. 3 rounds"></label>'+'<p class="cp-muted">Thrown at a spot on the map; everyone in the radius is hit: 100% in the inner third, 50% in the middle third, 25% in the outer third. Damage hits the Torso (armor reduced by penetration). Set “Use skill” above (e.g. Throwing) for the throw check, d100 + skill vs a difficulty by distance: up to 5 m none, 5–15 m d100, beyond that d100 +1 per metre over 15. Without a skill the grenade always lands on target with no criticals.</p>';
       }
     }
     if(kind==='resource')html+=bonusEditor(values.bonuses,true,false);
     if(kind==='ammo')html+=field('damage','Damage / round',values.damage??0,'number')+field('penetration','Armor penetration',values.penetration??0,'number');
     if(kind==='magazine')html+=field('capacity','Capacity',values.capacity??6,'number')+field('loaded','Rounds · GM correction',values.loaded??0,'number')+select('loadedAmmoId','Ammunition', [['','Empty'],...ammunition.map(a=>[a.id,a.name])],values.loadedAmmoId||'');
     if(kind==='weapon') {
-      html+=select('weaponKind','Weapon type',[['melee','Melee'],['ranged','Ranged']],values.weaponKind||'melee')+field('accuracy','Accuracy',values.accuracy??0,'number');
+      html+=select('weaponKind','Weapon type',[['melee','Melee'],['ranged','Ranged']],values.weaponKind||'melee')+field('accuracy','Accuracy',values.accuracy??0,'number')+emp(kind);
       if(values.weaponKind==='ranged') {
         html+=select('weaponCategory','Weapon category',WEAPON_CATEGORIES,values.weaponCategory||'')+rangeEditor('weaponRange:',values.rangeReduction);
         html+=checkbox('acceptsMagazines','Accepts detachable magazines',values.acceptsMagazines);
@@ -88,6 +90,7 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
     }
     if(['armor','shield','implant'].includes(kind)) {
       html+=field('armor','Armor',values.armor??0,'number')+field('criticalMax',kind==='implant'?'Body part HP bonus':'Critical durability',values.criticalMax??1,'number')+(kind==='implant'?'':field('criticalDamage','Critical damage taken',values.criticalDamage??0,'number'))+'<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots · choose allowed parts</legend>'+[['any','Any part'],...parts,...values.slots.filter(key=>key!=='any'&&!parts.some(([k])=>k===key)).map(key=>[key,key])].map(([key,label])=>checkbox('equipmentSlot',label,values.slots.includes(key)).replace('name="equipmentSlot"','name="equipmentSlot" value="'+esc(key)+'"')).join('')+'</fieldset>';
+      html+=emp(kind);
       if(kind==='implant')html+='<p class="cp-muted">Adds maximum body-part HP. Equipping does not heal wounds.</p>';
       if(kind==='implant')html+=checkbox('playerRemovable','Player may equip / remove this implant',values.playerRemovable)+bonusEditor(values.bonuses,true,false)+`<fieldset><legend>Granted abilities · available only while equipped</legend><div data-abilities>${(values.abilities||[]).map(abilityRow).join('')}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
     }

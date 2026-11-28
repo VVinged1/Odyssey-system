@@ -2,6 +2,7 @@ import {playerBodyPartsView} from './ui/playerBodyParts.js';
 import {implantAttacks,resolveAbilitySkill,activateImplantAbility} from './implantAbilities.js';
 import {applyCheckedItemUse,itemUseSummary} from './itemUse.js';
 import {scanSceneWalls} from './wallScan.js';
+import {applyEmp} from './emp.js';
 import {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,resolveThrowCheck,rollThrowCheck,wallSegments,wallStats,lineBlocked} from './grenade.js';
 import {createFieldDrafts,createTokenWriteQueue} from './fieldDrafts.js';
 import {rangeAdjustment,rangeAdjustmentLabel,distanceMeters} from './rangeRules.js';
@@ -4334,6 +4335,9 @@ async function performAttackOnce({ manualDefense = false } = {}) {
   if(attackerOdyssey.pilotMissing)throw Error('Vehicle driver is unavailable. Exit the vehicle or select another driver.');
   if(weaponName?.startsWith('implant:')&&!implantAttacks(attackerOdyssey).some(w=>w.selectionKey===weaponName))throw Error('Implant attack is no longer equipped. Select a weapon.');
   const selectedWeapon = getWeaponByName(attacker, weaponName);
+  // An EMP-hit weapon cannot be used until the GM restores it.
+  const downWeapon = [...(attackerOdyssey.weapons?.melee || []), ...(attackerOdyssey.weapons?.ranged || [])].find((w) => w.name === selectedWeapon.name && w.offline);
+  if (downWeapon) throw new Error(`${downWeapon.name} is ${downWeapon.offline === "burned" ? "burned out" : "offline"} (EMP). The GM can restore it.`);
   if(selectedWeapon.implantId){skillName=resolveAbilitySkill(attackerOdyssey,selectedWeapon.boundSkill);if(!skillName)throw Error('Learn or grant the implant attack skill before attacking.');}
   const shotPrefix = manualDefense ? "data-manual-attack-field" : "data-attack-field";
   const shot = selectedWeapon.rangedIndex == null ? null : getAmmoShot(
@@ -4941,6 +4945,7 @@ function applyGrenadeBlast(data, item, factor, damageBoost = 1) {
         before, after: getNormalizedPartState(part), specialBefore, specialAfter: specialActive ? Number(special.current) || 0 : null };
     }
   }
+  if (item.empStrength > 0) info.emp = applyEmp(data.odyssey, { strength: item.empStrength, factor, duration: item.effectDuration });
   const scaledBonuses = blastBonuses(item, factor);
   if (hasBlastEffect({ bonuses: scaledBonuses })) {
     data.odyssey.effects ??= [];
@@ -4961,6 +4966,7 @@ function grenadeTargetSummary(hit, info) {
   else if (info.damage) parts.push(`Torso ${info.damage.label.replace(/\.$/, "")}`);
   if (info.effect?.bonuses) parts.push(`effect ${bonusLine(info.effect.bonuses)}${info.effect.duration ? " · " + info.effect.duration : ""}`);
   else if (info.effect?.skipped) parts.push(info.effect.skipped);
+  if (info.emp) parts.push(info.emp.length ? `EMP: ${info.emp.map((r) => `${r.name} ${r.outcome === "burned" ? "burned out" : r.outcome}`).join(", ")}` : "EMP: no electronic modules");
   return `${hit.name} (${hit.meters} m · ${Math.round(info.factor * 100)}%): ${parts.join("; ") || "no effect"}`;
 }
 // The complete record of a throw for the public combat log.
@@ -4977,7 +4983,8 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits, wall
     ...(prep.throughWall ? [["Wall", "GM threw through a wall"]] : []),
   ]);
   const blastRows = [["Blast radius", `${item.blastRadius} m (100% to ${Math.round(item.blastRadius / 3 * 10) / 10} m, 50% to ${Math.round(item.blastRadius * 2 / 3 * 10) / 10} m, 25% to ${item.blastRadius} m)`],
-    ["Damage / penetration", item.blastDamage > 0 ? `${item.blastDamage} / ${item.blastPenetration}` : "none"]];
+    ["Damage / penetration", item.blastDamage > 0 ? `${item.blastDamage} / ${item.blastPenetration}` : "none"],
+    ...(item.empStrength > 0 ? [["EMP strength", `${item.empStrength} (x ring share, modules roll d100 + protection + shielding against d100 + pulse)`]] : [])];
   const effectBonuses = bonusLine(blastBonuses(item, 1));
   if (effectBonuses) blastRows.push(["Effect", effectBonuses + (item.effectDuration ? ` · ${item.effectDuration}` : "")]);
   const names = (list) => list.map((e) => `${e.name} (${e.meters} m)`).join(", ");
@@ -4994,7 +5001,13 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits, wall
       info.effect?.bonuses ? `${bonusLine(info.effect.bonuses)}${info.effect.duration ? " · " + info.effect.duration : ""}` : info.effect?.skipped || "-"]];
   });
   const targets = hits.length ? formatTextTable(["Target", "Distance", "Share", "Calculation", "Damage", "Torso", "Effect"], targetRows) : "Nobody is in the blast.";
-  return [`${actorName} throws ${item.name}: ${where[key]}.`, "", throwTable, "", blastTable, "", targets].join("\n");
+  let empTable = "";
+  if (item.empStrength > 0 && hits.length) {
+    const label = (r) => `${r.outcome === "burned" ? "burned out" : r.outcome}${r.critical === "success" ? " (critical resist)" : r.critical === "failure" ? " (critical failure)" : ""}${r.before && r.before !== r.after ? ` (was ${r.before})` : r.before && r.outcome !== "resisted" ? ` (already ${r.before})` : ""}`;
+    const rows = hits.flatMap(({ hit, info }) => (info.emp || []).map((r) => [hit.name, r.name, `${r.protectionRoll} + ${r.protection} + ${r.shield} = ${r.protectionTotal}`, `${r.pulseRoll} + ${Math.round(item.empStrength * info.factor)} = ${r.pulseTotal}`, label(r)]));
+    empTable = rows.length ? "\n\n" + formatTextTable(["Target", "Module", "Protection d100 + module + shielding", "Pulse d100 + strength x share", "Result"], rows) : "\n\nEMP: no electronic modules in the blast.";
+  }
+  return [`${actorName} throws ${item.name}: ${where[key]}.`, "", throwTable, "", blastTable, "", targets].join("\n") + empTable;
 }
 
 // Spends the grenade and applies the blast to every affected token in one write.

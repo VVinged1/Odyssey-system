@@ -6,6 +6,7 @@ import {showItemPool} from './itemPoolView.js';
 import {itemEditor,skillEditor} from './itemEditor.js';
 import {ARMOR_TRAINING,ATTRIBUTES,effectiveOdyssey} from '../characterRules.js';
 import {orderRecipients} from '../transfer.js';
+import {restoreModule} from '../emp.js';
 import {findInventoryEntry,saveInventoryEntry,deleteInventoryEntry} from '../inventory.js';
 import {reloadMagazine} from '../ammunition.js';
 import { buildText, buildSceneUpload } from '@owlbear-rodeo/sdk';
@@ -247,6 +248,8 @@ export function installCharacterTools(host) {
       const prep=await host.prepareThrow(tokenId,id,point,attribute);if(!prep){await host.clearBlast();status('Throw cancelled; no grenade spent.','info');return;}
       const decision=await grenadeDialog(prep,getRole()==='GM',host);if(!decision){status('Throw cancelled; no grenade spent.','info');return;}
       const result=await host.commitThrow(prep,decision);status(result.summary,'success');return;
+    } else if(action==='emp-restore') {
+      await mutate(tokenId,t=>restoreModule(t.odyssey,node.dataset.entryType,id),true);
     } else if(action==='reload-weapon') {
       const index=Number(node.dataset.index),ammoId=readSelect(panel,'data-reload-kind',index);await mutate(tokenId,t=>reloadMagazine(t.odyssey,index,ammoId),true);
     } else if(action==='delete-item') {
@@ -319,6 +322,13 @@ export function installCharacterTools(host) {
     if(!node||node.disabled||node.getAttribute('aria-disabled')==='true'||busy)return;
     busy=true;document.querySelectorAll('[data-od-action]').forEach(e=>{if(e instanceof HTMLButtonElement)e.disabled=true;else if(e.matches('.od-item-usable'))e.setAttribute('aria-disabled','true');});
     handle(node.dataset.odAction,node).catch(e=>status(e.message,'error')).finally(()=>{busy=false;render();if(node.isConnected){node.disabled=false;if(node.matches('.od-item-usable')&&!node.classList.contains('is-empty'))node.removeAttribute('aria-disabled');}});
+  });
+  // Character-wide EMP shielding (GM): added to every electronic module's check.
+  document.addEventListener('change',event=>{
+    const input=event.target.closest?.('[data-emp-shield]');if(!input)return;
+    const tokenId=input.closest('#selectedTokenPanel')?.dataset.tokenId||host.getToken()?.id;if(!tokenId)return;
+    const value=Math.max(-99,Math.min(999,Math.trunc(Number(input.value)||0)));
+    mutate(tokenId,t=>{t.odyssey.empShield=value;},true).catch(error=>status(error.message,'error'));
   });
   // Usable item cards behave like buttons for the keyboard.
   document.addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&event.target.matches?.('.od-item-usable[data-od-action]')){event.preventDefault();event.target.click();}});

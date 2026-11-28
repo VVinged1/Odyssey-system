@@ -36,7 +36,7 @@ export function effectiveOdyssey(base) {
   // Directly learned skills own the name, category, level and description.
   for(const [key,value]of Object.entries(base.skills||{})){const k=register(key,base.skillLabels[key]||key,value,base.skillCategories[key]);if(k===key){available.add(k);direct.add(k);}}
   for(const i of o.inventory?.items||[]) {
-    if(!itemActive(i))continue;
+    if(!itemActive(i)||i.offline)continue; // an EMP-offline module gives no bonuses or abilities
     if(i.kind==='resource'||(['armor','shield','implant'].includes(i.kind)&&i.equippedPart))rows.push({id:i.id,name:i.name,bonuses:['resource','implant'].includes(i.kind)?{...i.bonuses,rangeReduction:{}}:i.bonuses,passive:true,implant:i.kind==='implant'});
     if(i.kind==='implant'&&i.equippedPart)for(const a of i.abilities||[]) {
       if(a.kind&&a.kind!=='skill')continue;
@@ -44,7 +44,7 @@ export function effectiveOdyssey(base) {
       if(!direct.has(key)){o.skillDescriptions??={};o.skillDescriptions[key]??=a.description||'';o.skillPerks[key]??=[];}
     }
   }
-  rows.push(...(base.effects||[]).filter(e=>!e.sourceItemId||(o.inventory?.items||[]).some(i=>i.id===e.sourceItemId&&i.equippedPart&&itemActive(i))).map(e=>({...e,implant:!!e.sourceItemId})));
+  rows.push(...(base.effects||[]).filter(e=>!e.sourceItemId||(o.inventory?.items||[]).some(i=>i.id===e.sourceItemId&&i.equippedPart&&itemActive(i)&&!i.offline)).map(e=>({...e,implant:!!e.sourceItemId})));
   // Register implant skills before resources, independent of inventory order.
   for(const row of [...rows].sort((a,b)=>Number(b.implant)-Number(a.implant)))for(const [key]of Object.entries(row.bonuses?.skills||{})){
     const label=base.skillLabels[key]||key,k=canonical.get(nameKey(label))||register(key,label,0,row.bonuses?.skillCategories?.[key]||'applied',row.name);

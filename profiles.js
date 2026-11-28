@@ -4,7 +4,7 @@ export const LIBRARY_FORMAT = 'odyssey-template-library';
 export const TEMPLATE_FORMAT = 'odyssey-character-template';
 export const LIBRARY_ITEM_KEY = 'com.codex.body-hp/template-library';
 export const LIBRARY_STORAGE_KEY = 'odyssey.templates.v1';
-const profileFields = ['skills','skillCategories','skillStrengthBonuses','skillLabels','skillPerks','skillDescriptions','skillPerkDescriptions','skillRangeReduction','attributes','weapons','ammunition','inventory'];
+const profileFields = ['skills','skillCategories','skillStrengthBonuses','skillLabels','skillPerks','skillDescriptions','skillPerkDescriptions','skillRangeReduction','attributes','weapons','ammunition','inventory','empShield'];
 export function profileData(tracker) {
   return {enabled:true, minor:tracker.minor || 0, serious:tracker.serious || 0,
     body:structuredClone(tracker.body), odyssey:{...Object.fromEntries(profileFields.map(k => [k, structuredClone(tracker.odyssey[k])])),...(tracker.odyssey.vehicle?.enabled?{vehicle:{enabled:true,pilotTokenId:''}}:{})}};
@@ -12,7 +12,8 @@ export function profileData(tracker) {
 export function makeTemplate(name, tracker) {
   const data = profileData(tracker);
   data.minor = 0; data.serious = 0;
-  for(const item of data.odyssey.inventory.items)item.criticalDamage=0;
+  for(const item of data.odyssey.inventory.items){item.criticalDamage=0;item.offline='';item.offlineNote='';}
+  for(const kind of ['melee','ranged'])for(const weapon of data.odyssey.weapons[kind]){weapon.offline='';weapon.offlineNote='';} // a healthy character: no EMP damage
   reconcileEquipment(data);
   for (const part of Object.values(data.body)) { part.current = part.max; part.minor = 0; part.serious = 0; }
   if(tracker.odyssey.vehicle?.enabled)data.odyssey.vehicle={enabled:true,pilotTokenId:''};

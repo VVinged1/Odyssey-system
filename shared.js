@@ -124,7 +124,7 @@ export const DEFAULT_TRACKER_DATA = {
       Magic: 0,
     },
     inventory: { version: 3, items: [], magazines: [], baseArmor: {}, baseMax: {} },
-    effects: [], preferences: {parryMode:"off"},
+    effects: [], preferences: {parryMode:"off"}, empShield: 0,
     ammunition: [],
     weapons: {
       melee: [],
@@ -374,6 +374,7 @@ export function sanitizeOdysseyData(raw) {
   next.ammunition = sanitizeAmmunition(raw.ammunition);
   next.inventory = normalizeInventory(raw.inventory, next.weapons.ranged,'',next.skillLabels);
   next.effects = normalizeEffects(raw.effects);
+  next.empShield = clamp(Math.trunc(Number(raw.empShield) || 0), -99, 999); // character-wide EMP shielding added to every module's check
   if(raw.vehicle?.enabled)next.vehicle={enabled:true,pilotTokenId:String(raw.vehicle.pilotTokenId||'').trim().slice(0,120)};
   next.preferences = {parryMode: ["off","1","2","3","4","5"].includes(raw.preferences?.parryMode) ? raw.preferences.parryMode : "off"};
   for (const [key,label] of Object.entries(ARMOR_TRAINING)) { next.skills[key]=clamp(Number(raw.skills?.[key])||0,0,1); next.skillLabels[key]=label;next.skillCategories[key]="passive";next.skillStrengthBonuses[key]=false;next.skillPerks[key]??=[]; }
@@ -391,6 +392,10 @@ function sanitizeWeapons(raw, ranged = false) {
       description: String(item.description||'').trim().slice(0,2000),
       damage: clamp(Number(item.damage ?? 0) || 0, -999, 999),
       accuracy: clamp(Number(item.accuracy ?? 0) || 0, -999, 999),
+      electronic: item.electronic === true,
+      empProtection: clamp(Math.trunc(Number(item.empProtection) || 0), -99, 999),
+      offline: ["offline", "burned"].includes(item.offline) ? item.offline : "",
+      offlineNote: String(item.offlineNote || "").trim().slice(0, 80),
       ...(ranged ? { ...(Object.hasOwn(item, "magazineId") ? { magazineId: String(item.magazineId || "") } : {}), ...sanitizeMagazine(item), id: String(item.id || `legacy-ranged-${index}`) } : {}),
     }))
     .slice(0, 20);

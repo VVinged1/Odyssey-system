@@ -5133,7 +5133,9 @@ async function commitGrenadeThrow(prep, { option, hitIds } = {}) {
 //  * every client draws a local overlay over the area: opaque for those without a thermal imager, see-through for
 //    the GM and for players who control a character with an active imager.
 const CLOUD_OVERLAY_KEY = "com.codex.body-hp/cloud-overlay";
-const CLOUD_OVERLAY_COLORS = { smoke: "#6b7280", gas: "#65a30d" };
+// Dark like the fog of war. Players without a thermal imager get it fully opaque and ABOVE the fog layer, so it also hides what
+// their own vision would reveal inside the cloud; the GM and imager owners get a faint tint of the cloud colour instead.
+const CLOUD_OVERLAY_COLORS = { smoke: { dark: "#0b0d13", tint: "#9ca3af" }, gas: { dark: "#0d170b", tint: "#84cc16" } };
 function cloudZones(items) {
   return items.filter((i) => i.metadata?.[GRENADE_ZONE_KEY] && isCloudKind(i.metadata[GRENADE_ZONE_KEY].kind)).map((item) => {
     const m = item.metadata[GRENADE_ZONE_KEY], origin = m.origin || m.center || item.position, c = m.center || item.position;
@@ -5173,9 +5175,9 @@ async function applyCloudOverlays() {
   }
   if (remove.length) await OBR.scene.local.deleteItems(remove);
   const add = zones.filter((z) => !keep.has(z.id)).map((z) => {
-    const color = CLOUD_OVERLAY_COLORS[z.kind] || "#6b7280";
-    return buildShape().shapeType("CIRCLE").width(z.radiusPx * 2).height(z.radiusPx * 2).position(z.center).fillColor(color).fillOpacity(seeThrough ? 0.16 : 0.9)
-      .strokeColor(color).strokeOpacity(seeThrough ? 0.5 : 1).strokeWidth(2).layer("ATTACHMENT").locked(true).disableHit(true)
+    const colors = CLOUD_OVERLAY_COLORS[z.kind] || CLOUD_OVERLAY_COLORS.smoke, color = seeThrough ? colors.tint : colors.dark;
+    return buildShape().shapeType("CIRCLE").width(z.radiusPx * 2).height(z.radiusPx * 2).position(z.center).fillColor(color).fillOpacity(seeThrough ? 0.16 : 1)
+      .strokeColor(color).strokeOpacity(seeThrough ? 0.5 : 1).strokeWidth(2).layer("POINTER").zIndex(100000).locked(true).disableHit(true)
       .metadata({ [CLOUD_OVERLAY_KEY]: { zone: z.id, sig: signature(z) } }).build();
   });
   if (add.length) await OBR.scene.local.addItems(add);

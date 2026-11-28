@@ -124,7 +124,7 @@ export const DEFAULT_TRACKER_DATA = {
       Magic: 0,
     },
     inventory: { version: 3, items: [], magazines: [], baseArmor: {}, baseMax: {} },
-    effects: [], preferences: {parryMode:"off"}, empShield: 0,
+    effects: [], preferences: {parryMode:"off"}, empShield: 0, empVersion: 2,
     ammunition: [],
     weapons: {
       melee: [],
@@ -369,10 +369,14 @@ export function sanitizeOdysseyData(raw) {
     const perkDescriptions=Object.fromEntries(next.skillPerks[skillName].map(name=>[name,String(raw.skillPerkDescriptions?.[skillName]?.[name]||'').trim().slice(0,2000)]).filter(([,text])=>text));if(Object.keys(perkDescriptions).length)next.skillPerkDescriptions[skillName]=perkDescriptions;
   }
 
-  next.weapons.melee = sanitizeWeapons(raw.weapons?.melee);
-  next.weapons.ranged = sanitizeWeapons(raw.weapons?.ranged, true);
+  // Data saved before EMP defaults (empVersion 2): weapons become electronic with 10 protection, implants get -10, everything gets 1 HP.
+  const migrateEmp = !(Number(raw.empVersion) >= 2);
+  next.empVersion = 2;
+  next.weapons.melee = sanitizeWeapons(raw.weapons?.melee, false, migrateEmp);
+  next.weapons.ranged = sanitizeWeapons(raw.weapons?.ranged, true, migrateEmp);
   next.ammunition = sanitizeAmmunition(raw.ammunition);
-  next.inventory = normalizeInventory(raw.inventory, next.weapons.ranged,'',next.skillLabels);
+  const inventoryRaw = migrateEmp && Array.isArray(raw.inventory?.items) ? {...raw.inventory, items: raw.inventory.items.map(i => i && typeof i === 'object' ? {...i, ...(i.kind === 'implant' && !Number(i.empProtection) ? {empProtection: -10} : {}), ...(i.hp === undefined ? {hp: 1} : {})} : i)} : raw.inventory;
+  next.inventory = normalizeInventory(inventoryRaw, next.weapons.ranged,'',next.skillLabels);
   next.effects = normalizeEffects(raw.effects);
   next.empShield = clamp(Math.trunc(Number(raw.empShield) || 0), -99, 999); // character-wide EMP shielding added to every module's check
   if(raw.vehicle?.enabled)next.vehicle={enabled:true,pilotTokenId:String(raw.vehicle.pilotTokenId||'').trim().slice(0,120)};
@@ -382,7 +386,7 @@ export function sanitizeOdysseyData(raw) {
   return next;
 }
 
-function sanitizeWeapons(raw, ranged = false) {
+function sanitizeWeapons(raw, ranged = false, migrate = false) {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((item) => item && typeof item === "object")
@@ -392,8 +396,11 @@ function sanitizeWeapons(raw, ranged = false) {
       description: String(item.description||'').trim().slice(0,2000),
       damage: clamp(Number(item.damage ?? 0) || 0, -999, 999),
       accuracy: clamp(Number(item.accuracy ?? 0) || 0, -999, 999),
-      electronic: item.electronic === true,
-      empProtection: clamp(Math.trunc(Number(item.empProtection) || 0), -99, 999),
+      // Weapons are electronic by default with 10 EMP protection and 1 HP (critical hit). `migrate` upgrades data saved before these defaults existed.
+      electronic: item.electronic === undefined || migrate ? true : item.electronic === true,
+      empProtection: item.empProtection === undefined || (migrate && !Number(item.empProtection)) ? 10 : clamp(Math.trunc(Number(item.empProtection) || 0), -99, 999),
+      hp: item.hp === undefined ? 1 : clamp(Math.trunc(Number(item.hp) || 0), 0, 999),
+      hpDamage: clamp(Math.trunc(Number(item.hpDamage) || 0), 0, item.hp === undefined ? 1 : clamp(Math.trunc(Number(item.hp) || 0), 0, 999)),
       offline: ["offline", "burned"].includes(item.offline) ? item.offline : "",
       offlineNote: String(item.offlineNote || "").trim().slice(0, 80),
       ...(ranged ? { ...(Object.hasOwn(item, "magazineId") ? { magazineId: String(item.magazineId || "") } : {}), ...sanitizeMagazine(item), id: String(item.id || `legacy-ranged-${index}`) } : {}),

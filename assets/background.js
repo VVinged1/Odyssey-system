@@ -562,7 +562,9 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     criticalMax: int(r.criticalMax, 999),
     criticalDamage: int(r.criticalDamage, int(r.criticalMax, 999)),
     electronic: r.electronic === void 0 ? r.kind === "implant" : r.electronic === true,
-    empProtection: Math.max(-99, Math.min(999, Math.trunc(Number(r.empProtection) || 0))),
+    empProtection: r.empProtection === void 0 ? r.kind === "implant" ? -10 : 0 : Math.max(-99, Math.min(999, Math.trunc(Number(r.empProtection) || 0))),
+    hp: r.hp === void 0 ? 1 : int(r.hp, 999),
+    hpDamage: Math.min(int(r.hpDamage, 999), r.hp === void 0 ? 1 : int(r.hp, 999)),
     offline: ["offline", "burned"].includes(r.offline) ? r.offline : "",
     offlineNote: text(r.offlineNote, 80),
     empStrength: int(r.empStrength, 999),
@@ -4067,6 +4069,7 @@ var DEFAULT_TRACKER_DATA = {
     effects: [],
     preferences: { parryMode: "off" },
     empShield: 0,
+    empVersion: 2,
     ammunition: [],
     weapons: {
       melee: [],
@@ -4208,10 +4211,13 @@ function sanitizeOdysseyData(raw) {
     const perkDescriptions = Object.fromEntries(next.skillPerks[skillName].map((name) => [name, String(raw.skillPerkDescriptions?.[skillName]?.[name] || "").trim().slice(0, 2e3)]).filter(([, text2]) => text2));
     if (Object.keys(perkDescriptions).length) next.skillPerkDescriptions[skillName] = perkDescriptions;
   }
-  next.weapons.melee = sanitizeWeapons(raw.weapons?.melee);
-  next.weapons.ranged = sanitizeWeapons(raw.weapons?.ranged, true);
+  const migrateEmp = !(Number(raw.empVersion) >= 2);
+  next.empVersion = 2;
+  next.weapons.melee = sanitizeWeapons(raw.weapons?.melee, false, migrateEmp);
+  next.weapons.ranged = sanitizeWeapons(raw.weapons?.ranged, true, migrateEmp);
   next.ammunition = sanitizeAmmunition(raw.ammunition);
-  next.inventory = normalizeInventory(raw.inventory, next.weapons.ranged, "", next.skillLabels);
+  const inventoryRaw = migrateEmp && Array.isArray(raw.inventory?.items) ? { ...raw.inventory, items: raw.inventory.items.map((i) => i && typeof i === "object" ? { ...i, ...i.kind === "implant" && !Number(i.empProtection) ? { empProtection: -10 } : {}, ...i.hp === void 0 ? { hp: 1 } : {} } : i) } : raw.inventory;
+  next.inventory = normalizeInventory(inventoryRaw, next.weapons.ranged, "", next.skillLabels);
   next.effects = normalizeEffects(raw.effects);
   next.empShield = clamp(Math.trunc(Number(raw.empShield) || 0), -99, 999);
   if (raw.vehicle?.enabled) next.vehicle = { enabled: true, pilotTokenId: String(raw.vehicle.pilotTokenId || "").trim().slice(0, 120) };
@@ -4225,7 +4231,7 @@ function sanitizeOdysseyData(raw) {
   }
   return next;
 }
-function sanitizeWeapons(raw, ranged = false) {
+function sanitizeWeapons(raw, ranged = false, migrate = false) {
   if (!Array.isArray(raw)) return [];
   return raw.filter((item) => item && typeof item === "object").map((item, index) => ({
     id: String(item.id || `legacy-${ranged ? "ranged" : "melee"}-${index}`),
@@ -4233,8 +4239,11 @@ function sanitizeWeapons(raw, ranged = false) {
     description: String(item.description || "").trim().slice(0, 2e3),
     damage: clamp(Number(item.damage ?? 0) || 0, -999, 999),
     accuracy: clamp(Number(item.accuracy ?? 0) || 0, -999, 999),
-    electronic: item.electronic === true,
-    empProtection: clamp(Math.trunc(Number(item.empProtection) || 0), -99, 999),
+    // Weapons are electronic by default with 10 EMP protection and 1 HP (critical hit). `migrate` upgrades data saved before these defaults existed.
+    electronic: item.electronic === void 0 || migrate ? true : item.electronic === true,
+    empProtection: item.empProtection === void 0 || migrate && !Number(item.empProtection) ? 10 : clamp(Math.trunc(Number(item.empProtection) || 0), -99, 999),
+    hp: item.hp === void 0 ? 1 : clamp(Math.trunc(Number(item.hp) || 0), 0, 999),
+    hpDamage: clamp(Math.trunc(Number(item.hpDamage) || 0), 0, item.hp === void 0 ? 1 : clamp(Math.trunc(Number(item.hp) || 0), 0, 999)),
     offline: ["offline", "burned"].includes(item.offline) ? item.offline : "",
     offlineNote: String(item.offlineNote || "").trim().slice(0, 80),
     ...ranged ? { ...Object.hasOwn(item, "magazineId") ? { magazineId: String(item.magazineId || "") } : {}, ...sanitizeMagazine(item), id: String(item.id || `legacy-ranged-${index}`) } : {}

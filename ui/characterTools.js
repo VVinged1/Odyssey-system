@@ -4,7 +4,7 @@ import {createCampaignPoolStore} from '../campaignPoolStore.js';
 import {captureBlueprint,blueprintText,blueprintId,validateBlueprint,poolEntries,parsePoolJSON,exportPool,copyBlueprint,ITEM_POOL_PREFIX,ITEM_POOL_ASSET_KEY,poolFromScenes} from '../itemPool.js';
 import {showItemPool} from './itemPoolView.js';
 import {itemEditor,skillEditor} from './itemEditor.js';
-import {ARMOR_TRAINING,ATTRIBUTES,effectiveOdyssey} from '../characterRules.js';
+import {ARMOR_TRAINING,ATTRIBUTES,effectiveOdyssey,reconcileEquipment} from '../characterRules.js';
 import {orderRecipients} from '../transfer.js';
 import {restoreModule} from '../emp.js';
 import {findInventoryEntry,saveInventoryEntry,deleteInventoryEntry} from '../inventory.js';
@@ -249,7 +249,7 @@ export function installCharacterTools(host) {
       const decision=await grenadeDialog(prep,getRole()==='GM',host);if(!decision){status('Throw cancelled; no grenade spent.','info');return;}
       const result=await host.commitThrow(prep,decision);status(result.summary,'success');return;
     } else if(action==='emp-restore') {
-      await mutate(tokenId,t=>restoreModule(t.odyssey,node.dataset.entryType,id),true);
+      await mutate(tokenId,t=>{restoreModule(t.odyssey,node.dataset.entryType,id,{repair:node.dataset.repair==='1'});reconcileEquipment(t);},true);
     } else if(action==='reload-weapon') {
       const index=Number(node.dataset.index),ammoId=readSelect(panel,'data-reload-kind',index);await mutate(tokenId,t=>reloadMagazine(t.odyssey,index,ammoId),true);
     } else if(action==='delete-item') {

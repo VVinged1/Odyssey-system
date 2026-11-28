@@ -2,12 +2,19 @@
 
 An **EMP grenade** is a grenade (see `grenades.md`) with **EMP strength** above 0. It is thrown, blocked by walls, ringed 100/50/25% and logged like any grenade; instead of (or besides) damage it makes every *electronic module* of every character in the blast roll a check.
 
-## Modules
-Electronic modules are:
-- **worn** armor, shields and implants with **Electronic: affected by EMP** ticked (implants are electronic by default; armor and shields are not);
-- **weapons** (melee and ranged) with the flag ticked.
+## Modules and defaults
+Electronic modules are **worn** armor, shields and implants with **Electronic: affected by EMP** ticked, and **weapons** (melee and ranged) with the flag ticked. Items in the bag, magazines, ammunition and plain gear are never affected.
 
-Items in the bag, magazines, ammunition and plain gear are never affected. Each module has an **EMP protection** number in the item/weapon editor (negative = vulnerable). The character has an **EMP shielding** number (GM, top of the inventory) that is added to every module's check (a shielded suit, a Faraday cloak…).
+Every item has its own **HP** (how many critical hits it can take) and each module its **EMP protection**. The protection field in the editor only appears while Electronic is ticked.
+
+| | Electronic | EMP protection | HP |
+| --- | --- | --- | --- |
+| Weapon | on | 10 | 1 |
+| Implant / prosthesis | on | -10 | 1 |
+| Armor, shield | off | 0 | its critical durability (already there) |
+| Any other item | off | 0 | 1 |
+
+New items get these values; everything saved earlier is migrated once (`empVersion 2`): all existing weapons become electronic with protection 10 (a non-zero value you had set is kept), implants with protection 0 become -10, every item without HP gets 1. After that your choices are never overwritten. A character-wide **EMP shielding** (GM, top of the inventory) is added to every module's check.
 
 ## The check (per module)
 | Side | Roll |
@@ -15,21 +22,21 @@ Items in the bag, magazines, ammunition and plain gear are never affected. Each 
 | Protection | d100 + module protection + character shielding |
 | Pulse | d100 + EMP strength × ring share (100% / 50% / 25%) |
 
-- Protection total higher than the pulse: **resisted**. A tie loses.
-- Lost by 1–49: **offline** for the grenade's *Effect duration* note.
-- Lost by **50 or more** (`EMP_BURN_MARGIN` in `emp.js`): **burned out** until the GM repairs it.
-- Protection roll **95+** always resists; **5 or less** always burns the module out.
-- A module never moves to a better state by rolling again: a burned module stays burned, an offline one can burn out.
+- Protection total higher than the pulse: **resisted** (a tie loses). Protection roll **95+** always resists.
+- Lost: the module goes **offline** for the grenade's *Effect duration* note.
+- The margin also costs **critical hits on the module**, like weapon damage: every 30 over 30, so 31–60 = 1 crit, 61–90 = 2, 91–120 = 3…
+- Protection roll **5 or less** costs at least 2 critical hits.
+- When all its HP is used up the module is **burned out** until repaired. Armor and shields lose their critical durability (and the body part's combined HP with it; a destroyed plate stops giving armor). A module with 0 HP can go offline but cannot burn out.
+- A module never gets better by rolling again: crits accumulate, a burned module stays burned, an offline one keeps its first duration note.
 
 ## What offline / burned means
-- The module gives **no bonuses and no abilities** (items' bonuses, implant skills, attack and bonus abilities, effects created by its abilities).
-- The armor value of plates and the HP bonus of implants **stay** (they are physical).
+- The module gives **no bonuses and no abilities** (items' bonuses, implant skills, attack and bonus abilities, effects created by its abilities). The armor value of plates and the HP bonus of implants stay (they are physical) unless the plate is destroyed.
 - A weapon cannot be used for an attack: "Rifle is offline/burned out (EMP). The GM can restore it."
-- The card shows ⚡ EMP *protection* and an **Offline · note** / **Burned out** pill to everyone. The GM gets **Restore system** (offline) or **Repair system** (burned out); the duration is only a note, nothing expires by itself.
-- Templates keep the flags, protection and shielding, but reset offline/burned (a healthy character). Pool definitions carry the flags and strength, never the state.
+- The card shows ⚡ EMP *protection*, **HP left/max** and an **Offline · note** / **Burned out** pill to everyone. The GM gets **Restore system** (offline modules: back online, HP stays as it is) and **Repair system** (burned out or damaged: online again with all HP; for armor all durability). The duration is only a note, nothing expires by itself. The editor has a GM correction field "HP lost".
+- Templates keep the flags, protection, HP and shielding, but reset offline/burned and lost HP. Pool definitions carry flags, protection, HP and strength, never the state.
 
 ## Log
-The grenade entry gets a table per module: target, module, `d100 + protection + shielding = total`, `d100 + strength × share = total`, result (with critical marks and "was offline"). The target's own history gets "EMP: Cyber arm offline, Rifle resisted". Vehicles are ordinary tokens: their modules work the same way.
+The grenade entry gets a table per module: target, module, `d100 + protection + shielding = total`, `d100 + strength × share = total`, result (with critical marks, "lost by N = k crits", HP left and "was offline"). The target's own history gets "EMP: Cyber arm offline, Rifle resisted". Vehicles are ordinary tokens: their modules work the same way.
 
 ## Not done yet
 Other damage types (fire, acid, cryo, shock) and per-round effects; protection from other types; automatic expiry of the duration; EMP damage to the body of non-electronic targets (there is none).

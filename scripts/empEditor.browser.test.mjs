@@ -18,27 +18,31 @@ try{
  const openEditor=async kind=>{await page.locator('[data-od-action="add-item"]').click();await page.locator('dialog [name="kind"]').selectOption(kind);};
  const save=async()=>{await page.locator('dialog button[type="submit"]').click();await page.waitForFunction(()=>!document.querySelector('dialog[open]'));};
  // New implants are electronic by default; armor is not; both can be set. Protection accepts negative values (vulnerable).
- await openEditor('implant');assert.equal(await page.locator('dialog [name="electronic"]').isChecked(),true);assert.equal(await page.locator('dialog [name="empProtection"]').inputValue(),'0');
- await page.locator('dialog [name="kind"]').selectOption('armor');assert.equal(await page.locator('dialog [name="electronic"]').isChecked(),true);// kept while switching type
+ await openEditor('implant');assert.equal(await page.locator('dialog [name="electronic"]').isChecked(),true);assert.equal(await page.locator('dialog [name="empProtection"]').inputValue(),'-10');assert.equal(await page.locator('dialog [name="hp"]').inputValue(),'1');// implant defaults: electronic, -10, 1 HP
+ assert.equal(await page.locator('dialog .od-emp-protection').isVisible(),true);await page.locator('dialog [name="electronic"]').uncheck();assert.equal(await page.locator('dialog .od-emp-protection').isVisible(),false,'protection is hidden while not electronic');await page.locator('dialog [name="electronic"]').check();assert.equal(await page.locator('dialog .od-emp-protection').isVisible(),true);
+ await page.locator('dialog [name="kind"]').selectOption('armor');assert.equal(await page.locator('dialog [name="electronic"]').isChecked(),true);assert.equal(await page.locator('dialog [name="hp"]').count(),0);// kept while switching type; armor uses its critical durability instead of HP
  await page.locator('dialog [name="electronic"]').uncheck();await page.locator('dialog [name="kind"]').selectOption('shield');assert.equal(await page.locator('dialog [name="electronic"]').isChecked(),false);
  await page.locator('dialog [data-cancel]').click();await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
- await openEditor('armor');assert.equal(await page.locator('dialog [name="electronic"]').isChecked(),false);
+ await openEditor('armor');assert.equal(await page.locator('dialog [name="electronic"]').isChecked(),false);assert.equal(await page.locator('dialog .od-emp-protection').isVisible(),false);// armor: electronic is off, so no protection field
  await page.locator('dialog [name="name"]').fill('Powered plate');await page.locator('dialog [name="armor"]').fill('10');await page.locator('dialog [name="electronic"]').check();await page.locator('dialog [name="empProtection"]').fill('-20');
  await page.locator('dialog [name="equipmentSlot"][value="any"]').check();await save();
  await page.waitForFunction(()=>window.odysseyTest.data().odyssey.inventory.items.some(i=>i.name==='Powered plate'));
  let item=await page.evaluate(()=>window.odysseyTest.data().odyssey.inventory.items.find(i=>i.name==='Powered plate'));assert.deepEqual([item.electronic,item.empProtection,item.offline],[true,-20,'']);
  // Weapons (melee and ranged) carry the same two fields.
- await openEditor('weapon');await page.locator('dialog [name="weaponKind"]').selectOption('melee');assert.equal(await page.locator('dialog [name="electronic"]').isChecked(),false);
- await page.locator('dialog [name="name"]').fill('Arc blade');await page.locator('dialog [name="damage"]').fill('5');await page.locator('dialog [name="electronic"]').check();await page.locator('dialog [name="empProtection"]').fill('15');await save();
+ await openEditor('weapon');await page.locator('dialog [name="weaponKind"]').selectOption('melee');assert.equal(await page.locator('dialog [name="electronic"]').isChecked(),true);assert.equal(await page.locator('dialog [name="empProtection"]').inputValue(),'10');assert.equal(await page.locator('dialog [name="hp"]').inputValue(),'1');// weapon defaults: electronic, 10, 1 HP
+ await page.locator('dialog [name="name"]').fill('Arc blade');await page.locator('dialog [name="damage"]').fill('5');await page.locator('dialog [name="empProtection"]').fill('15');await page.locator('dialog [name="hp"]').fill('2');await save();
  await page.waitForFunction(()=>window.odysseyTest.data().odyssey.weapons.melee.some(w=>w.name==='Arc blade'));
- let weapon=await page.evaluate(()=>window.odysseyTest.data().odyssey.weapons.melee.find(w=>w.name==='Arc blade'));assert.deepEqual([weapon.electronic,weapon.empProtection,weapon.offline],[true,15,'']);
+ let weapon=await page.evaluate(()=>window.odysseyTest.data().odyssey.weapons.melee.find(w=>w.name==='Arc blade'));assert.deepEqual([weapon.electronic,weapon.empProtection,weapon.hp,weapon.hpDamage,weapon.offline],[true,15,2,0,'']);
  // Editing keeps an EMP state set in play: the edit form does not wipe "offline".
- await page.evaluate(()=>{const w=window.odysseyTest.data().odyssey.weapons.melee.find(w=>w.name==='Arc blade');w.offline='offline';w.offlineNote='2 rounds';window.odysseyTest.refresh();});
+ await page.evaluate(()=>{const w=window.odysseyTest.data().odyssey.weapons.melee.find(w=>w.name==='Arc blade');w.offline='offline';w.offlineNote='2 rounds';w.hpDamage=1;window.odysseyTest.refresh();});
  await page.locator('article.cp-card',{hasText:'Arc blade'}).locator('[data-od-action="edit-entry"]').click();await page.locator('dialog [name="empProtection"]').fill('30');await save();
  await page.waitForFunction(()=>window.odysseyTest.data().odyssey.weapons.melee.find(w=>w.name==='Arc blade').empProtection===30);
- weapon=await page.evaluate(()=>window.odysseyTest.data().odyssey.weapons.melee.find(w=>w.name==='Arc blade'));assert.deepEqual([weapon.offline,weapon.offlineNote],['offline','2 rounds']);
+ weapon=await page.evaluate(()=>window.odysseyTest.data().odyssey.weapons.melee.find(w=>w.name==='Arc blade'));assert.deepEqual([weapon.offline,weapon.offlineNote,weapon.hpDamage],['offline','2 rounds',1]);// editing keeps the EMP state and the HP lost
+ await page.locator('article.cp-card',{hasText:'Arc blade'}).locator('[data-od-action="edit-entry"]').click();assert.equal(await page.locator('dialog [name="hpDamage"]').inputValue(),'1');await page.locator('dialog [name="hpDamage"]').fill('0');await save();
+ await page.waitForFunction(()=>window.odysseyTest.data().odyssey.weapons.melee.find(w=>w.name==='Arc blade').hpDamage===0);// GM correction
  // Grenades have an EMP strength; other usables do not.
- await openEditor('consumable');await page.locator('dialog [name="subtype"]').selectOption('grenade');assert.equal(await page.locator('dialog [name="empStrength"]').count(),1);
+ await openEditor('consumable');assert.equal(await page.locator('dialog [name="hp"]').inputValue(),'1');// every item has HP
+ await page.locator('dialog [name="subtype"]').selectOption('grenade');assert.equal(await page.locator('dialog [name="empStrength"]').count(),1);
  await page.locator('dialog [name="name"]').fill('EMP grenade');await page.locator('dialog [name="empStrength"]').fill('45');await page.locator('dialog [name="blastRadius"]').fill('4');await save();
  await page.waitForFunction(()=>window.odysseyTest.data().odyssey.inventory.items.some(i=>i.name==='EMP grenade'));
  assert.equal(await page.evaluate(()=>window.odysseyTest.data().odyssey.inventory.items.find(i=>i.name==='EMP grenade').empStrength),45);

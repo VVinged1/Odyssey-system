@@ -14,12 +14,13 @@ const browser=await chromium.launch(process.env.PLAYWRIGHT_CHANNEL?{channel:proc
 try{
  const page=await browser.newPage({viewport:{width:900,height:1200}}),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
  await page.addInitScript(()=>{globalThis.odysseyInitialInventory={version:5,magazines:[],items:[
-  {id:'imp',name:'Cyber arm',kind:'implant',quantity:1,equippedPart:'Torso',slots:['any'],criticalMax:1,bonuses:{attributes:{Strength:3}},empProtection:0},
+  {id:'imp',name:'Cyber arm',kind:'implant',quantity:1,equippedPart:'Torso',slots:['any'],criticalMax:1,bonuses:{attributes:{Strength:3}},empProtection:0,hp:3},
   {id:'vest',name:'Plain vest',kind:'armor',quantity:1,equippedPart:'',slots:['any'],armor:0,criticalMax:0},
   {id:'nade',name:'EMP grenade',kind:'consumable',subtype:'grenade',quantity:3,blastRadius:4.5,blastDamage:0,empStrength:20,effectDuration:'3 rounds'}]};});
  await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.locator('[data-od-action="add-item"]').waitFor({state:'attached'});
  // Both tokens start with the same sheet in the mock: an electronic implant (implants are electronic by default) and an electronic rifle.
- await page.evaluate(()=>{for(const id of ['hero','enemy'])window.odysseyTest.data(id).odyssey.weapons.ranged[0].electronic=true;window.odysseyTest.refresh();});
+ // Weapons are electronic by default, so the blade is switched off here to keep it out of the rolls.
+ await page.evaluate(()=>{for(const id of ['hero','enemy']){const o=window.odysseyTest.data(id).odyssey;o.empVersion=2;Object.assign(o.weapons.ranged[0],{electronic:true,empProtection:0,hp:1,hpDamage:0});o.weapons.melee[0].electronic=false;}window.odysseyTest.refresh();});
  const seed=values=>page.evaluate(values=>{window.rollSeq=values;Math.random=()=>window.rollSeq.length?window.rollSeq.shift():.5;},values);
  const idle=async()=>{await page.waitForFunction(()=>![...document.querySelectorAll('button[data-od-action]')].some(b=>b.disabled));};
  const clickThrow=async()=>{for(let i=0;i<30;i++){try{await page.evaluate(()=>document.querySelectorAll('details').forEach(d=>d.open=true));const b=page.locator('[data-od-action="throw-grenade"]');await b.scrollIntoViewIfNeeded({timeout:1000});await b.click({timeout:1000,position:{x:200,y:4}});return;}catch{await page.waitForTimeout(100);}}throw new Error('Throw button not clickable');};
@@ -37,16 +38,19 @@ try{
  assert.deepEqual(await mod('hero','imp'),['','']);assert.deepEqual(await mod('hero','rifle'),['','']);
  await page.waitForFunction(()=>{const room=window.odysseyTest.state.room,key=Object.keys(room).find(k=>/debug/i.test(k));return (room[key]||[]).some(e=>/throws EMP grenade/.test(e.title));});
  const first=(await log()).find(e=>/throws EMP grenade/.test(e.title)).body;
- for(const part of ['EMP strength','Protection d100 + module + shielding','Pulse d100 + strength x share','Cyber arm','40 + 0 + 0 = 40','50 + 20 = 70','offline','Rifle','95 + 0 + 0 = 95','resisted (critical resist)'])assert.ok(first.includes(part),'log has: '+part+'\n'+first);
+ for(const part of ['EMP strength','Protection d100 + module + shielding','Pulse d100 + strength x share','Cyber arm','40 + 0 + 0 = 40','50 + 20 = 70','offline; lost by 30','HP 3/3','Rifle','95 + 0 + 0 = 95','resisted (critical resist)'])assert.ok(first.includes(part),'log has: '+part+'\n'+first);
  assert.match(await page.evaluate(()=>window.odysseyTest.data('enemy').history[0].summary),/EMP: Cyber arm offline, Rifle resisted/);
  // Throw 2: the GM drops it at the thrower's feet. Hero (0 m, 100%): implant offline, rifle burned out (roll 5). Enemy (2 m, 50%): rolls resisted.
  await seed([.5,.5, .395,.495, .045,.5, .945,.5, .945,.5]);await throwAt(300,100);await page.locator('dialog [name="option"]').selectOption('thrower');await detonate();await idle();
  assert.deepEqual(await mod('hero','imp'),['offline','3 rounds']);assert.deepEqual(await mod('hero','rifle'),['burned','']);
  assert.deepEqual(await mod('enemy','imp'),['offline','3 rounds']);// already offline and it resisted: stays offline
+ await page.waitForFunction(()=>{const room=window.odysseyTest.state.room,key=Object.keys(room).find(k=>/debug/i.test(k));return (room[key]||[]).filter(e=>/throws EMP grenade/.test(e.title)).length>=2;});
+ const second=(await log()).find(e=>/throws EMP grenade/.test(e.title)).body;
+ for(const part of ['5 + 0 + 0 = 5','burned out (critical failure); lost by','= 2 crits','HP 0/1 (-1)','offline; lost by 30','(already offline)'])assert.ok(second.includes(part),'second log has: '+part+'\n'+second);
  // The hero sheet shows it to everyone; the offline implant no longer gives its Strength bonus.
  await page.evaluate(()=>document.querySelectorAll('details').forEach(d=>d.open=true));
  const cards=await page.locator('article.cp-card').evaluateAll(a=>a.map(x=>x.textContent));
- assert.ok(cards.some(t=>/Cyber arm/.test(t)&&/Offline · 3 rounds/.test(t)&&/⚡ EMP 0/.test(t)),'implant card shows Offline');assert.ok(cards.some(t=>/Rifle/.test(t)&&/Burned out/.test(t)),'rifle card shows Burned out');
+ assert.ok(cards.some(t=>/Cyber arm/.test(t)&&/Offline · 3 rounds/.test(t)&&/⚡ EMP 0/.test(t)),'implant card shows Offline');assert.ok(cards.some(t=>/Rifle/.test(t)&&/Burned out/.test(t)&&/HP 0\/1/.test(t)),'rifle card shows Burned out and HP 0/1');assert.ok(cards.some(t=>/Cyber arm/.test(t)&&/HP 3\/3/.test(t)),'implant shows its HP');
  assert.ok(!cards.some(t=>/Plain vest/.test(t)&&/⚡/.test(t)),'non-electronic armor has no EMP pill');
  // A burned weapon cannot be used for an attack until the GM repairs it.
  await page.locator('[data-attack-field="weaponName"]').selectOption('ranged:rifle');
@@ -61,7 +65,8 @@ try{
  await page.evaluate(()=>window.odysseyTest.setRole('GM'));await page.waitForFunction(()=>document.querySelector('[data-emp-shield]'));
  // GM repairs the rifle, restores the implant and sets character-wide shielding.
  const restore=async(text)=>{for(let i=0;i<30;i++){try{const b=page.locator('[data-od-action="emp-restore"][aria-label="'+text+'"]').first();await b.scrollIntoViewIfNeeded({timeout:1000});await b.click({timeout:1000});return;}catch{await page.waitForTimeout(100);}}throw new Error('restore button not clickable');};
- await restore('Repair system');await page.waitForFunction(()=>window.odysseyTest.data().odyssey.weapons.ranged[0].offline==='');await idle();
+ assert.equal(await page.locator('[data-od-action="emp-restore"][aria-label="Repair system"]').count(),1);assert.equal(await page.locator('[data-od-action="emp-restore"][aria-label="Restore system"]').count(),1);// burned rifle: repair; offline implant (no HP lost): restore
+ await restore('Repair system');await page.waitForFunction(()=>window.odysseyTest.data().odyssey.weapons.ranged[0].offline===''&&window.odysseyTest.data().odyssey.weapons.ranged[0].hpDamage===0);await idle();
  await restore('Restore system');await page.waitForFunction(()=>window.odysseyTest.data().odyssey.inventory.items.find(i=>i.id==='imp').offline==='');await idle();
  assert.deepEqual(await mod('hero','imp'),['','']);assert.deepEqual(await mod('hero','rifle'),['','']);assert.equal(await page.locator('[data-od-action="emp-restore"]').count(),0);
  await attack();await page.waitForFunction(b=>window.odysseyTest.data().odyssey.weapons.ranged[0].loaded===b-1,before);// the repaired rifle fires again

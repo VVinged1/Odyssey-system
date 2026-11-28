@@ -4945,7 +4945,7 @@ function applyGrenadeBlast(data, item, factor, damageBoost = 1) {
         before, after: getNormalizedPartState(part), specialBefore, specialAfter: specialActive ? Number(special.current) || 0 : null };
     }
   }
-  if (item.empStrength > 0) info.emp = applyEmp(data.odyssey, { strength: item.empStrength, factor, duration: item.effectDuration });
+  if (item.empStrength > 0) { info.emp = applyEmp(data.odyssey, { strength: item.empStrength, factor, duration: item.effectDuration }); reconcileEquipment(data); } // armor durability lost to EMP changes the body part's combined HP
   const scaledBonuses = blastBonuses(item, factor);
   if (hasBlastEffect({ bonuses: scaledBonuses })) {
     data.odyssey.effects ??= [];
@@ -5003,7 +5003,7 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits, wall
   const targets = hits.length ? formatTextTable(["Target", "Distance", "Share", "Calculation", "Damage", "Torso", "Effect"], targetRows) : "Nobody is in the blast.";
   let empTable = "";
   if (item.empStrength > 0 && hits.length) {
-    const label = (r) => `${r.outcome === "burned" ? "burned out" : r.outcome}${r.critical === "success" ? " (critical resist)" : r.critical === "failure" ? " (critical failure)" : ""}${r.before && r.before !== r.after ? ` (was ${r.before})` : r.before && r.outcome !== "resisted" ? ` (already ${r.before})` : ""}`;
+    const label = (r) => `${r.outcome === "burned" ? "burned out" : r.outcome}${r.critical === "success" ? " (critical resist)" : r.critical === "failure" ? " (critical failure)" : ""}${r.outcome !== "resisted" ? `; lost by ${r.margin}${r.crits ? ` = ${r.crits} crit${r.crits > 1 ? "s" : ""}` : ""}` : ""}${r.hpMax ? `; HP ${r.hpLeft}/${r.hpMax}${r.hpLost ? ` (-${r.hpLost})` : ""}` : ""}${r.before && r.before !== r.after ? ` (was ${r.before})` : r.before && r.outcome === "resisted" ? ` (already ${r.before})` : ""}`;
     const rows = hits.flatMap(({ hit, info }) => (info.emp || []).map((r) => [hit.name, r.name, `${r.protectionRoll} + ${r.protection} + ${r.shield} = ${r.protectionTotal}`, `${r.pulseRoll} + ${Math.round(item.empStrength * info.factor)} = ${r.pulseTotal}`, label(r)]));
     empTable = rows.length ? "\n\n" + formatTextTable(["Target", "Module", "Protection d100 + module + shielding", "Pulse d100 + strength x share", "Result"], rows) : "\n\nEMP: no electronic modules in the blast.";
   }

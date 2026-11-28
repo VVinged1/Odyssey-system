@@ -6,7 +6,10 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
   const dialog=document.createElement('dialog');dialog.className='od-dialog od-item-editor';
   const field=(name,label,value='',inputType='text',max=999)=>`<label>${esc(label)}<input name="${name}" type="${inputType}" value="${esc(value)}" ${inputType==='number'?`min="${['damage','accuracy','penetration','abilityAccuracy','empProtection'].includes(name)||name.startsWith('abilityAttr:')||name==='abilityBonusValue'?-999:0}" max="${max}" step="1"`:'maxlength="120"'}></label>`;
   const select=(name,label,options,value)=>`<label>${esc(label)}<select name="${name}">${options.map(([k,l])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
-  const emp=kind=>checkbox('electronic','Electronic: affected by EMP',values.electronic??kind==='implant')+field('empProtection','EMP protection · negative = vulnerable',values.empProtection??0,'number');
+  // EMP: a compact row, the protection field only exists while "Electronic" is ticked. Weapons and implants are electronic by default.
+  const emp=kind=>{const on=values.electronic??(kind==='implant'||kind==='weapon'),protection=values.empProtection??(kind==='weapon'?10:kind==='implant'?-10:0);return '<div class="od-emp-row"><label class="od-check"><input name="electronic" type="checkbox" '+(on?'checked':'')+'>Electronic: affected by EMP</label><label class="od-emp-protection" '+(on?'':'hidden')+'>EMP protection<input name="empProtection" type="number" min="-99" max="999" step="1" value="'+esc(protection)+'"></label></div>';};
+  // Every item has its own HP (critical hits it can take). Armor and shields use their critical durability instead.
+  const hpFields=()=>field('hp','HP · critical hits it can take',values.hp??1,'number')+(existing.id?field('hpDamage','HP lost · GM correction',values.hpDamage??0,'number'):'');
   const checkbox=(name,label,checked)=>`<label class="od-check"><input name="${name}" type="checkbox" ${checked?'checked':''}>${esc(label)}</label>`;
   const values={...existing,kind:type,acceptsMagazines:existing.acceptsMagazines!==false};
   values.slots??=[existing.slot||'any'];
@@ -75,11 +78,12 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
         html+=num('blastRadius','Blast radius · m',values.blastRadius??3,{step:0.5})+num('blastDamage','Damage to Torso · 0 = none',values.blastDamage??0)+num('empStrength','EMP strength · 0 = no EMP',values.empStrength??0)+num('blastPenetration','Armor penetration',values.blastPenetration??0,{min:-99})+'<label>Effect duration · note<input name="effectDuration" maxlength="80" value="'+esc(values.effectDuration||'')+'" placeholder="e.g. 3 rounds"></label>'+'<p class="cp-muted">Thrown at a spot on the map; everyone in the radius is hit: 100% in the inner third, 50% in the middle third, 25% in the outer third. Damage hits the Torso (armor reduced by penetration). Set “Use skill” above (e.g. Throwing) for the throw check, d100 + skill vs a difficulty by distance: up to 5 m none, 5–15 m d100, beyond that d100 +1 per metre over 15. Without a skill the grenade always lands on target with no criticals.</p>';
       }
     }
-    if(kind==='resource')html+=bonusEditor(values.bonuses,true,false);
+    if(kind==='consumable')html+=hpFields();
+    if(kind==='resource')html+=bonusEditor(values.bonuses,true,false)+hpFields();
     if(kind==='ammo')html+=field('damage','Damage / round',values.damage??0,'number')+field('penetration','Armor penetration',values.penetration??0,'number');
     if(kind==='magazine')html+=field('capacity','Capacity',values.capacity??6,'number')+field('loaded','Rounds · GM correction',values.loaded??0,'number')+select('loadedAmmoId','Ammunition', [['','Empty'],...ammunition.map(a=>[a.id,a.name])],values.loadedAmmoId||'');
     if(kind==='weapon') {
-      html+=select('weaponKind','Weapon type',[['melee','Melee'],['ranged','Ranged']],values.weaponKind||'melee')+field('accuracy','Accuracy',values.accuracy??0,'number')+emp(kind);
+      html+=select('weaponKind','Weapon type',[['melee','Melee'],['ranged','Ranged']],values.weaponKind||'melee')+field('accuracy','Accuracy',values.accuracy??0,'number')+emp(kind)+hpFields();
       if(values.weaponKind==='ranged') {
         html+=select('weaponCategory','Weapon category',WEAPON_CATEGORIES,values.weaponCategory||'')+rangeEditor('weaponRange:',values.rangeReduction);
         html+=checkbox('acceptsMagazines','Accepts detachable magazines',values.acceptsMagazines);
@@ -92,6 +96,7 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
       html+=field('armor','Armor',values.armor??0,'number')+field('criticalMax',kind==='implant'?'Body part HP bonus':'Critical durability',values.criticalMax??1,'number')+(kind==='implant'?'':field('criticalDamage','Critical damage taken',values.criticalDamage??0,'number'))+'<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots · choose allowed parts</legend>'+[['any','Any part'],...parts,...values.slots.filter(key=>key!=='any'&&!parts.some(([k])=>k===key)).map(key=>[key,key])].map(([key,label])=>checkbox('equipmentSlot',label,values.slots.includes(key)).replace('name="equipmentSlot"','name="equipmentSlot" value="'+esc(key)+'"')).join('')+'</fieldset>';
       html+=emp(kind);
       if(kind==='implant')html+='<p class="cp-muted">Adds maximum body-part HP. Equipping does not heal wounds.</p>';
+      if(kind==='implant')html+=hpFields();
       if(kind==='implant')html+=checkbox('playerRemovable','Player may equip / remove this implant',values.playerRemovable)+bonusEditor(values.bonuses,true,false)+`<fieldset><legend>Granted abilities · available only while equipped</legend><div data-abilities>${(values.abilities||[]).map(abilityRow).join('')}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
     }
     host.innerHTML=html;
@@ -101,6 +106,7 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
     form.elements.quantity.closest('label').hidden=kind==='weapon'||(kind==='magazine'&&!!existing.id);
   }
   form.addEventListener('change',e=>{
+    if(e.target.name==='electronic'){const protection=form.querySelector('.od-emp-protection');if(protection)protection.hidden=!e.target.checked;return;}
     if(e.target.name==='abilityKind'){
       const row=e.target.closest('.od-ability-row'),ability=readAbilityRow(row),scrollTop=dialog.scrollTop;
       const template=document.createElement('template');template.innerHTML=abilityRow(ability);const replacement=template.content.firstElementChild;row.replaceWith(replacement);replacement.querySelector('[name="abilityKind"]').focus({preventScroll:true});dialog.scrollTop=scrollTop;return;

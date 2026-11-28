@@ -22,7 +22,7 @@ export function normalizeInventory(raw, weapons = [], preferredId='',skillLabels
     subtype: ['grenade','medkit','repairkit','stim'].includes(r.subtype)?r.subtype:r.kind==='medical'?'medkit':'grenade',
     healCritical: int(r.healCritical ?? 1,999), useSkill:text(r.useSkill,80), slots:[...new Set((Array.isArray(r.slots)?r.slots:[r.slot||'any']).map(s=>text(s,40)).filter(Boolean))].slice(0,100), slot: text(r.slot||'any',40),
     criticalMax:int(r.criticalMax,999), criticalDamage:int(r.criticalDamage,int(r.criticalMax,999)),
-    electronic: r.electronic===undefined ? r.kind==='implant' : r.electronic===true, empProtection:Math.max(-99,Math.min(999,Math.trunc(Number(r.empProtection)||0))), offline:['offline','burned'].includes(r.offline)?r.offline:'', offlineNote:text(r.offlineNote,80), empStrength:int(r.empStrength,999),
+    electronic: r.electronic===undefined ? r.kind==='implant' : r.electronic===true, empProtection:r.empProtection===undefined?(r.kind==='implant'?-10:0):Math.max(-99,Math.min(999,Math.trunc(Number(r.empProtection)||0))), hp:r.hp===undefined?1:int(r.hp,999), hpDamage:Math.min(int(r.hpDamage,999),r.hp===undefined?1:int(r.hp,999)), offline:['offline','burned'].includes(r.offline)?r.offline:'', offlineNote:text(r.offlineNote,80), empStrength:int(r.empStrength,999),
     blastRadius:num(r.blastRadius,999), blastDamage:int(r.blastDamage,999), blastPenetration:Math.max(-99,Math.min(99,Math.trunc(Number(r.blastPenetration)||0))), effectDuration:text(r.effectDuration,80),
     playerRemovable:r.playerRemovable===true, bonuses:normalizeBonuses(['resource','implant'].includes(r.kind)?{...r.bonuses,rangeReduction:{}}:r.bonuses),
     abilities:(Array.isArray(r.abilities)?r.abilities:[]).slice(0,20).map((a,j)=>({id:text(a.id||'ability-'+j),name:text(a.name)||'Ability',level:int(a.level,10),description:text(a.description,2000),...(a.kind&&a.kind!=='skill'?{kind:['bonus','attack'].includes(a.kind)?a.kind:'skill',bonuses:normalizeBonuses(a.bonuses),damage:int(a.damage,999),accuracy:Math.max(-999,Math.min(999,Number(a.accuracy)||0)),skill:text(a.skill,80)}:{})})),
@@ -208,7 +208,7 @@ export function saveInventoryEntry(tracker,origin,values,id) {
   }
   if(kind==='weapon') {
     if([...o.weapons.melee,...o.weapons.ranged].some(w=>w!==same&&w.name===values.name))throw new Error('A weapon with this name already exists.');
-    const row={id,name:values.name,description:text(values.description,2000),accuracy:Number(values.accuracy)||0,damage:Number(values.damage)||0,electronic:values.electronic===true,empProtection:Math.trunc(Number(values.empProtection)||0)};
+    const row={id,name:values.name,description:text(values.description,2000),accuracy:Number(values.accuracy)||0,damage:Number(values.damage)||0,electronic:values.electronic===true,empProtection:Math.trunc(Number(values.empProtection)||0),hp:Math.max(0,Math.min(999,Math.trunc(Number(values.hp??1)||0))),hpDamage:Math.max(0,Math.trunc(Number(values.hpDamage??same?.hpDamage??0)||0))};
     if(weaponKind==='ranged') {
       row.weaponCategory=normalizeWeaponCategory(values.weaponCategory);row.rangeReduction=normalizeRangeReduction(values.rangeReduction);
       const acceptsMagazines=values.acceptsMagazines!==false;

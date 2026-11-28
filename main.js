@@ -10,7 +10,8 @@ import {createTargetDistance} from './targetDistance.js';
 import {arrangeCombatPanels} from './ui/combatLayout.js';
 import {installCompactButtons} from './ui/compactButtons.js';
 import {transferEntry} from './transfer.js';
-import {ATTRIBUTES,ARMOR_TRAINING,partWounds,adjustPartWound,useItemOnTracker,absorbEquipmentCritical,setCombinedPartHp,setCombinedPartMax,reconcileEquipment} from './characterRules.js';
+import {CLOUDS,isCloudKind,desiredCloudEffects,reconcileCloudEffects,thermalActive,isCloudEffectId} from './cloud.js';
+import {effectiveOdyssey,ATTRIBUTES,ARMOR_TRAINING,partWounds,adjustPartWound,useItemOnTracker,absorbEquipmentCritical,setCombinedPartHp,setCombinedPartMax,reconcileEquipment} from './characterRules.js';
 import { compactHud } from "./ui/compactHud.js";
 import { attributeCards, skillCards, effectChips } from "./ui/characterView.js";
 import { installCharacterTools, formDialog } from "./ui/characterTools.js";
@@ -823,6 +824,7 @@ function formatAttackDebug({
   totalAttackBonuses,
   manualAttackPenalties,
   automaticTargetPenalty,
+  effectAccuracy,
   totalAttackPenalties,
   defenseBonuses,
   defensePenalties,
@@ -877,6 +879,7 @@ function formatAttackDebug({
     ["Total Attack Bonus", totalAttackBonuses],
     ["Manual Attack Penalty", manualAttackPenalties],
     ["Auto Target Penalty", automaticTargetPenalty],
+    ...(effectAccuracy ? [["Effect accuracy (cloud…)", effectAccuracy]] : []),
     ["Parry Mode", getParryModeLabel(parryMode)],
     ...(distance?[["Target distance",distance.label]]:[]),
     ...(wallNote?[["Wall",wallNote]]:[]),
@@ -4365,7 +4368,8 @@ async function performAttackOnce({ manualDefense = false } = {}) {
   const meters=manualDefense?(String(enteredDistance??'').trim()===''?null:Number(enteredDistance)):attackDistance?.meters;
   const range=rangeAdjustment(selectedWeapon,meters,attackerOdyssey,skillName);
   if(range.required)throw new Error(manualDefense?'Enter distance in metres for this weapon.':'Set scene ruler units to metres or feet to calculate weapon range.');
-  const attackBonuses = manualAttackBonuses + weaponAccuracy + Math.max(0,range.modifier);
+  const effectAccuracy = Number(attackerOdyssey.modifiers?.accuracy) || 0; // e.g. -50 inside a smoke cloud
+  const attackBonuses = manualAttackBonuses + weaponAccuracy + Math.max(0,range.modifier) + Math.max(0,effectAccuracy);
   const manualAttackPenalties = Number(
     manualDefense
       ? getActionFieldValue('[data-manual-attack-field="attackPenalties"]') || getActionFieldValue('[data-attack-field="attackPenalties"]')
@@ -4374,7 +4378,7 @@ async function performAttackOnce({ manualDefense = false } = {}) {
   const availableTargetParts = getTargetableBodyParts(targetData, isEditable());
   const targetPart = manualDefense ? "Torso" : (availableTargetParts.includes(requestedTargetPart) ? requestedTargetPart : "Torso");
   const automaticTargetPenalty = manualDefense ? 0 : getBodyPartAttackPenalty(targetData, targetPart);
-  const totalAttackPenalties = manualAttackPenalties + automaticTargetPenalty + Math.max(0,-range.modifier);
+  const totalAttackPenalties = manualAttackPenalties + automaticTargetPenalty + Math.max(0,-range.modifier) + Math.max(0,-effectAccuracy);
   const defenseBonuses = Number(getActionFieldValue('[data-attack-field="defenseBonuses"]')) || 0;
   const defensePenalties = Number(getActionFieldValue('[data-attack-field="defensePenalties"]')) || 0;
   const manualArmor = clamp(
@@ -4587,6 +4591,7 @@ async function performAttackOnce({ manualDefense = false } = {}) {
       totalAttackBonuses: attackBonuses,
       manualAttackPenalties,
       automaticTargetPenalty,
+      effectAccuracy,
       totalAttackPenalties,
       defenseBonuses,
       defensePenalties,
@@ -4819,7 +4824,7 @@ const GRENADE_BLAST_KEY = "com.codex.body-hp/grenade-blast";
 // A blast area left on the map after a throw (shared, visible to everyone) until the GM removes it.
 const GRENADE_ZONE_KEY = "com.codex.body-hp/grenade-zone";
 const GRENADE_ZONE_CHANNEL = "com.codex.body-hp/grenade-zone";
-const ZONE_STYLES = { frag: { color: "#ff5a3d", fill: 0.22, label: "Blast" }, emp: { color: "#3ea6ff", fill: 0.22, label: "EMP" }, effect: { color: "#9ca3af", fill: 0.38, label: "Effect / smoke" } };
+const ZONE_STYLES = { frag: { color: "#ff5a3d", fill: 0.22, label: "Blast" }, emp: { color: "#3ea6ff", fill: 0.22, label: "EMP" }, effect: { color: "#9ca3af", fill: 0.38, label: "Effect" }, smoke: { color: "#9ca3af", fill: 0.18, label: "Smoke cloud" }, gas: { color: "#84cc16", fill: 0.18, label: "Gas cloud" } };
 // Anything that arrives over the channel is untrusted: clamp every value.
 function sanitizeZone(raw) {
   const x = Number(raw?.center?.x), y = Number(raw?.center?.y), radiusMeters = Number(raw?.radiusMeters);
@@ -4835,12 +4840,13 @@ async function createGrenadeZoneShape(zone) {
   const radius = (zone.radiusMeters / perCell) * dpi, style = ZONE_STYLES[zone.kind];
   const shape = buildShape().id(zone.id).name(zone.name).shapeType("CIRCLE").width(radius * 2).height(radius * 2).position(zone.center)
     .fillColor(style.color).fillOpacity(style.fill).strokeColor(style.color).strokeOpacity(0.95).strokeWidth(3).strokeDash([14, 8])
-    .layer("DRAWING").metadata({ [GRENADE_ZONE_KEY]: { kind: zone.kind, radiusMeters: zone.radiusMeters, name: zone.name } }).build();
+    .layer("DRAWING").metadata({ [GRENADE_ZONE_KEY]: { kind: zone.kind, radiusMeters: zone.radiusMeters, radiusPx: radius, center: zone.center, origin: zone.center, name: zone.name } }).build();
   await OBR.scene.items.addItems([shape]);
+  scheduleCloudSync();
 }
 // Players may not be allowed to draw: then the GM's client draws it from a broadcast.
 async function leaveGrenadeZone({ center, radiusMeters, item, actorName }) {
-  const zone = { id: crypto.randomUUID(), center: { x: center.x, y: center.y }, radiusMeters, name: `${item.name} · ${actorName}`.slice(0, 80), kind: item.empStrength > 0 ? "emp" : item.blastDamage > 0 ? "frag" : "effect" };
+  const zone = { id: crypto.randomUUID(), center: { x: center.x, y: center.y }, radiusMeters, name: `${item.name} · ${actorName}`.slice(0, 80), kind: item.cloud ? item.cloud : item.empStrength > 0 ? "emp" : item.blastDamage > 0 ? "frag" : "effect" };
   try {
     if (playerRole !== "GM" && typeof OBR.player.hasPermission === "function" && !(await OBR.player.hasPermission("DRAWING_CREATE"))) throw new Error("No permission to draw.");
     await createGrenadeZoneShape(zone);
@@ -5116,8 +5122,96 @@ async function commitGrenadeThrow(prep, { option, hitIds } = {}) {
   try { await pushDebugEntry(`${prep.crit === "success" ? "🎯" : prep.crit === "failure" ? "💀" : "💥"} ${actorName} throws ${logItem.name}`, formatGrenadeDebug({ actorName, item: logItem, prep, key, overridden: key !== prep.proposed, hits, walls }), hits.length ? "success" : "info"); }
   catch (error) { console.warn("[Odyssey] Throw was saved; public log failed", error); }
   await clearGrenadeBlast();
-  if (chosen && logItem.leaveZone !== false) { try { await leaveGrenadeZone({ center: chosen.center, radiusMeters: prep.radius, item: logItem, actorName }); } catch (error) { console.warn("[Odyssey] Throw was saved; the blast area could not be drawn", error); } }
+  if (chosen && (logItem.leaveZone !== false || logItem.cloud)) { try { await leaveGrenadeZone({ center: chosen.center, radiusMeters: prep.radius, item: logItem, actorName }); } catch (error) { console.warn("[Odyssey] Throw was saved; the blast area could not be drawn", error); } }
   return { summary };
+}
+
+// ---- Smoke and gas clouds --------------------------------------------------------------------
+// A cloud is a blast area (zone) of kind smoke/gas. Two things follow from it:
+//  * the GM's client keeps an effect on every character inside (and removes it when they leave or the zone is removed);
+//    gas also rolls an Endurance check when a character walks in;
+//  * every client draws a local overlay over the area: opaque for those without a thermal imager, see-through for
+//    the GM and for players who control a character with an active imager.
+const CLOUD_OVERLAY_KEY = "com.codex.body-hp/cloud-overlay";
+const CLOUD_OVERLAY_COLORS = { smoke: "#6b7280", gas: "#65a30d" };
+function cloudZones(items) {
+  return items.filter((i) => i.metadata?.[GRENADE_ZONE_KEY] && isCloudKind(i.metadata[GRENADE_ZONE_KEY].kind)).map((item) => {
+    const m = item.metadata[GRENADE_ZONE_KEY], origin = m.origin || m.center || item.position, c = m.center || item.position;
+    // The area may have been dragged: follow it.
+    return { id: item.id, kind: m.kind, radiusPx: Number(m.radiusPx) || 0, center: { x: c.x + item.position.x - origin.x, y: c.y + item.position.y - origin.y }, name: item.name };
+  }).filter((z) => z.radiusPx > 0);
+}
+let cloudTimer = null, cloudRunning = false, cloudAgain = false;
+function scheduleCloudSync() {
+  if (cloudTimer) clearTimeout(cloudTimer);
+  cloudTimer = setTimeout(() => { cloudTimer = null; void runCloudSync(); }, 250);
+}
+async function runCloudSync() {
+  if (cloudRunning) { cloudAgain = true; return; }
+  cloudRunning = true;
+  try {
+    do { cloudAgain = false; await requestCloudOverlays(); await reconcileCloudEffectsOnScene(); } while (cloudAgain);
+  } catch (error) { console.warn("[Odyssey] Cloud sync failed", error); } finally { cloudRunning = false; }
+}
+let cloudOverlayWanted = false, cloudOverlayRunner = null;
+function requestCloudOverlays() {
+  cloudOverlayWanted = true;
+  cloudOverlayRunner ??= (async () => {
+    try { while (cloudOverlayWanted) { cloudOverlayWanted = false; await applyCloudOverlays(); } } finally { cloudOverlayRunner = null; }
+  })();
+  return cloudOverlayRunner;
+}
+async function applyCloudOverlays() {
+  const zones = cloudZones(sceneItems);
+  const seeThrough = playerRole === "GM" || characterListCache.some((t) => canUseToken(t) && thermalActive(getTrackerData(t).odyssey));
+  const signature = (z) => JSON.stringify([z.kind, Math.round(z.radiusPx), Math.round(z.center.x), Math.round(z.center.y), seeThrough]);
+  const existing = (await OBR.scene.local.getItems()).filter((i) => i.metadata?.[CLOUD_OVERLAY_KEY]);
+  const keep = new Set(), remove = [];
+  for (const item of existing) {
+    const info = item.metadata[CLOUD_OVERLAY_KEY], zone = zones.find((z) => z.id === info.zone);
+    if (zone && !keep.has(zone.id) && info.sig === signature(zone)) keep.add(zone.id); else remove.push(item.id);
+  }
+  if (remove.length) await OBR.scene.local.deleteItems(remove);
+  const add = zones.filter((z) => !keep.has(z.id)).map((z) => {
+    const color = CLOUD_OVERLAY_COLORS[z.kind] || "#6b7280";
+    return buildShape().shapeType("CIRCLE").width(z.radiusPx * 2).height(z.radiusPx * 2).position(z.center).fillColor(color).fillOpacity(seeThrough ? 0.16 : 0.9)
+      .strokeColor(color).strokeOpacity(seeThrough ? 0.5 : 1).strokeWidth(2).layer("ATTACHMENT").locked(true).disableHit(true)
+      .metadata({ [CLOUD_OVERLAY_KEY]: { zone: z.id, sig: signature(z) } }).build();
+  });
+  if (add.length) await OBR.scene.local.addItems(add);
+}
+// GM only: effects follow the character in and out of the clouds.
+async function reconcileCloudEffectsOnScene() {
+  if (playerRole !== "GM") return;
+  const zones = cloudZones(sceneItems);
+  const tokens = characterListCache.filter((t) => !getTrackerData(t).odyssey.vehicle?.enabled);
+  if (!zones.length && !tokens.some((t) => (getTrackerData(t).odyssey.effects || []).some((e) => isCloudEffectId(e.id)))) return;
+  for (const token of tokens) {
+    const data = getTrackerData(token), center = zones.length ? await tokenCenter(token) : { x: 0, y: 0 };
+    const desired = zones.length ? desiredCloudEffects(center, data.odyssey, zones) : [];
+    const plan = reconcileCloudEffects(data.odyssey.effects || [], desired);
+    if (!plan.changed) continue;
+    // Gas: an Endurance check when walking in, made with the cloud's penalties already applied. Rolled once, outside the updater.
+    const checks = plan.entered.filter((e) => CLOUDS[e.kind].check).map((entered) => {
+      const preview = structuredClone(data); preview.odyssey.effects = plan.effects;
+      const endurance = effectiveOdyssey(preview.odyssey).attributes.Endurance ?? 0;
+      return { entered, endurance, result: rollCharacterCheck(endurance, 0) };
+    });
+    const name = getCharacterName(token);
+    await updateTrackerData(token.id, (current) => {
+      const next = structuredClone(current);
+      next.odyssey.effects = reconcileCloudEffects(next.odyssey.effects || [], desired).effects.slice(0, 100);
+      for (const { entered, endurance, result } of checks) {
+        next.lastRoll = { eventId: 0, actorName: name, summary: `${entered.name}: Endurance ${result.roll} vs ${endurance} (${result.result})`, outcome: "roll-char", total: result.roll, targetPart: "", timestamp: new Date().toISOString(), source: "owlbear-extension" };
+        next.history = [next.lastRoll, ...(next.history ?? [])].slice(0, 12);
+      }
+      return next;
+    });
+    for (const { entered, endurance, result } of checks) {
+      try { await pushDebugEntry(`${getResolvedCheckResultIcon(result.result)} ${name} enters the ${entered.name.toLowerCase()}`, formatRollCharDebug({ tokenName: name, attributeLabel: `Endurance in the ${entered.name.toLowerCase()} (${endurance} with the cloud's penalties)`, result }), isResolvedCheckResultSuccess(result.result) ? "success" : "error"); }
+      catch (error) { console.warn("[Odyssey] Cloud check was saved; public log failed", error); }
+    }
+  }
 }
 
 async function useCharacterItem(sourceId,itemId,targetId,partName,attribute='') {
@@ -5911,13 +6005,16 @@ OBR.onReady(async () => {
       setSceneItems(items);
       scheduleRender();
       scheduleSceneSideEffects(items);
+      scheduleCloudSync();
     });
+    scheduleCloudSync();
 
     OBR.scene.local.onChange((items) => {
       setLocalSceneItems(items);
     });
 
     OBR.player.onChange((player) => {
+      if (playerRole !== player.role) scheduleCloudSync();
       playerRole = player.role;
       playerId = player.id ?? playerId;
       playerName = player.name ?? playerName;

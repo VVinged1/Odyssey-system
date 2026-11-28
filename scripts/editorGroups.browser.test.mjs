@@ -71,6 +71,17 @@ try{
  await page.waitForFunction(()=>window.odysseyTest.data().odyssey.ammunition.some(a=>a.name==='Ball copy'));assert.deepEqual([(await data()).ammunition.find(a=>a.name==='Ball copy').damage,(await data()).ammunition.find(a=>a.name==='Ball').quantity],[12,20]);
  const rifleBefore=(await data()).weapons.ranged[0];await duplicateBtn(/^Rifle magazine/).click();await page.locator('dialog [name="name"]').waitFor();assert.equal(await page.locator('dialog [name="name"]').inputValue(),'Rifle magazine copy');await save();
  await page.waitForFunction(()=>window.odysseyTest.data().odyssey.inventory.magazines.some(m=>m.name==='Rifle magazine copy'));assert.equal((await data()).weapons.ranged[0].magazineId,rifleBefore.magazineId);// the rifle keeps its own magazine
+ // ---- Clouds and thermal imagers.
+ await openEditor('consumable');await page.locator('dialog [name="subtype"]').selectOption('grenade');
+ assert.deepEqual(await page.locator('dialog [name="cloud"] option').allTextContents(),['No cloud','Smoke cloud','Gas cloud']);assert.equal(await page.locator('dialog [name="cloud"]').inputValue(),'');assert.match(await page.locator('dialog').textContent(),/−50 accuracy, −5 Perception and Reaction\. Gas also −5 Endurance and an Endurance check when entering\. A thermal imager cancels the smoke part/);
+ await page.locator('dialog [name="name"]').fill('Gas grenade');await page.locator('dialog [name="blastRadius"]').fill('3');await page.locator('dialog [name="cloud"]').selectOption('gas');await save();
+ await page.waitForFunction(()=>window.odysseyTest.data().odyssey.inventory.items.some(i=>i.name==='Gas grenade'));assert.equal((await data()).inventory.items.find(i=>i.name==='Gas grenade').cloud,'gas');
+ assert.match(await page.locator('article.cp-card',{hasText:'Gas grenade'}).first().textContent(),/Gas cloud · Blast 3 m/);
+ for(const kind of ['armor','shield','implant','resource']){await openEditor(kind);assert.equal(await page.locator('dialog [name="thermal"]').count(),1,kind+' can be a thermal imager');assert.equal(await page.locator('dialog [name="thermal"]').isChecked(),false);await page.locator('dialog [data-cancel]').click();await page.waitForFunction(()=>!document.querySelector('dialog[open]'));}
+ for(const kind of ['weapon','consumable','ammo','magazine']){await openEditor(kind);assert.equal(await page.locator('dialog [name="thermal"]').count(),0,kind+' is not');await page.locator('dialog [data-cancel]').click();await page.waitForFunction(()=>!document.querySelector('dialog[open]'));}
+ await openEditor('resource');await page.locator('dialog [name="name"]').fill('Thermal goggles');await page.locator('dialog [name="thermal"]').check();await save();
+ await page.waitForFunction(()=>window.odysseyTest.data().odyssey.inventory.items.some(i=>i.name==='Thermal goggles'));assert.equal((await data()).inventory.items.find(i=>i.name==='Thermal goggles').thermal,true);
+ assert.match(await page.locator('article.cp-card',{hasText:'Thermal goggles'}).first().textContent(),/Thermal/);
  // ---- "Start from the campaign item pool" only on a truly new item; it opens the pool.
  await openEditor('resource');assert.equal(await page.locator('dialog [data-from-pool]').count(),1);assert.match(await page.locator('dialog [data-from-pool]').textContent(),/start from the campaign item pool/);
  await page.locator('dialog [data-from-pool]').click();await page.locator('dialog.od-pool-dialog[open]').waitFor();assert.equal(await page.locator('dialog.od-item-editor[open]').count(),0);

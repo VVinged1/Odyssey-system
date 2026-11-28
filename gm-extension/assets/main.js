@@ -596,7 +596,8 @@ function normalizeBonuses(raw) {
   const clean = (rows2, attributes = false) => Object.fromEntries(Object.entries(rows2 || {}).filter(([k, v]) => k.length <= 80 && !["__proto__", "constructor", "prototype"].includes(k) && (!attributes || ATTRIBUTES.includes(k)) && n(v)).slice(0, 80).map(([k, v]) => [k, n(v)]));
   const rangeReduction = normalizeRangeReduction(raw?.rangeReduction);
   const skillCategories = Object.fromEntries(Object.keys(clean(raw?.skills)).filter((k) => ["combat", "applied"].includes(raw?.skillCategories?.[k])).map((k) => [k, raw.skillCategories[k]]));
-  return { attributes: clean(raw?.attributes, true), skills: clean(raw?.skills), ...Object.keys(skillCategories).length ? { skillCategories } : {}, ...Object.keys(rangeReduction).length ? { rangeReduction } : {} };
+  const accuracy = Math.max(-999, Math.min(999, Math.trunc(Number(raw?.accuracy) || 0)));
+  return { attributes: clean(raw?.attributes, true), skills: clean(raw?.skills), ...accuracy ? { accuracy } : {}, ...Object.keys(skillCategories).length ? { skillCategories } : {}, ...Object.keys(rangeReduction).length ? { rangeReduction } : {} };
 }
 function normalizeEffects(raw) {
   const seen = /* @__PURE__ */ new Set();
@@ -681,11 +682,12 @@ function effectiveOdyssey(base) {
     const penalties = armor.key === "light_armor" ? { Agility: -1, Endurance: -1 } : armor.key === "medium_armor" ? { Agility: -2, Endurance: -2, Strength: -2 } : { Agility: -4, Endurance: -5, Strength: -4 };
     rows2.push({ id: "armor-penalty", name: `${armor.name} \xB7 untrained (${armor.total})`, bonuses: { attributes: penalties, skills: {} }, passive: true });
   }
-  o.modifiers = { attributes: {}, skills: skillMods };
+  o.modifiers = { attributes: {}, skills: skillMods, accuracy: 0 };
   for (const row of rows2) for (const [k, v] of Object.entries(row.bonuses?.attributes || {})) o.modifiers.attributes[k] = (o.modifiers.attributes[k] || 0) + v;
+  o.modifiers.accuracy = rows2.reduce((sum, row) => sum + (Number(row.bonuses?.accuracy) || 0), 0);
   for (const k of ATTRIBUTES) o.attributes[k] = Math.max(0, (base.attributes[k] || 0) + (o.modifiers.attributes[k] || 0));
   o.rangeReduction = Object.fromEntries(RANGE_BANDS.map(([key]) => [key, rows2.reduce((sum, row) => sum + (normalizeRangeReduction(row.bonuses?.rangeReduction)[key] || 0), 0)]));
-  o.effectRows = rows2.filter((r) => Object.keys(r.bonuses?.attributes || {}).length || Object.keys(r.bonuses?.skills || {}).length || Object.keys(r.bonuses?.rangeReduction || {}).length);
+  o.effectRows = rows2.filter((r) => Object.keys(r.bonuses?.attributes || {}).length || Number(r.bonuses?.accuracy) || Object.keys(r.bonuses?.skills || {}).length || Object.keys(r.bonuses?.rangeReduction || {}).length);
   o.armorSummary = { ...armor, trained };
   return o;
 }
@@ -831,6 +833,8 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     offlineNote: text(r.offlineNote, 80),
     empStrength: int(r.empStrength, 999),
     leaveZone: r.leaveZone === void 0 ? true : r.leaveZone === true,
+    thermal: r.thermal === true,
+    cloud: ["smoke", "gas"].includes(r.cloud) ? r.cloud : "",
     blastRadius: num(r.blastRadius, 999),
     blastDamage: int(r.blastDamage, 999),
     blastPenetration: Math.max(-99, Math.min(99, Math.trunc(Number(r.blastPenetration) || 0))),

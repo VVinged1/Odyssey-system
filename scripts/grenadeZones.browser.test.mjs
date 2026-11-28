@@ -62,7 +62,7 @@ try{
  // ---- GM: list the areas and remove them (one by one, or all).
  assert.equal(await page.locator('#zonesBtn').getAttribute('aria-label'),'Grenade zones (6)');
  await page.locator('#zonesBtn').click();await page.locator('dialog.od-zones-dialog[open]').waitFor();assert.equal(await page.locator('dialog .od-zone-row').count(),6);
- assert.match(await page.locator('dialog .od-zones-dialog,dialog.od-zones-dialog').first().textContent(),/Frag · Odyssey Ranger/);assert.match(await page.locator('dialog.od-zones-dialog').textContent(),/Effect \/ smoke · radius 4 m/);
+ assert.match(await page.locator('dialog .od-zones-dialog,dialog.od-zones-dialog').first().textContent(),/Frag · Odyssey Ranger/);assert.match(await page.locator('dialog.od-zones-dialog').textContent(),/Effect · radius 4 m/);
  await page.locator('dialog .od-zone-row',{hasText:'EMP'}).locator('[data-zone-remove]').click();await page.waitForFunction(()=>document.querySelectorAll('dialog.od-zones-dialog .od-zone-row').length===5);assert.equal((await zones()).some(i=>i.kind==='emp'),false);
  await page.locator('dialog [data-zone-remove-all]').click();await page.waitForFunction(()=>document.querySelectorAll('dialog.od-zones-dialog .od-zone-row').length===0);assert.equal((await zones()).length,0);assert.match(await page.locator('dialog.od-zones-dialog').textContent(),/No grenade areas on the map/);
  await page.locator('dialog.od-zones-dialog [type="submit"]').click();await page.waitForFunction(()=>!document.querySelector('dialog[open]'));

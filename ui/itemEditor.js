@@ -10,6 +10,7 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
   const emp=kind=>{const on=values.electronic??(kind==='implant'||kind==='weapon'),protection=values.empProtection??(kind==='weapon'?10:kind==='implant'?-10:0);return '<div class="od-emp-row"><label class="od-check"><input name="electronic" type="checkbox" '+(on?'checked':'')+'>Electronic: affected by EMP</label><label class="od-emp-protection" '+(on?'':'hidden')+'>EMP protection<input name="empProtection" type="number" min="-99" max="999" step="1" value="'+esc(protection)+'"></label></div>';};
   // Every item has its own critical durability (how many critical hits it can take), like armor and shields (their fields are criticalMax / criticalDamage).
   const cdNote='<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is burned out or destroyed.'+(existing.id?' CD taken: critical damage already suffered (GM correction).':'')+'</p>';
+  const electronics=kind=>{const on=values.electronic??(kind==='implant'||kind==='weapon'),prot=values.empProtection??(kind==='weapon'?10:kind==='implant'?-10:0);return section('electronics','Electronics & durability',0,emp(kind)+(kind==='armor'||kind==='shield'?'':hpFields()),(on?'⚡ EMP '+prot:'Not electronic')+(kind==='armor'||kind==='shield'?'':' · CD '+(values.hp??1)));};
   const hpFields=()=>field('hp','CD',values.hp??1,'number')+(existing.id?field('hpDamage','CD taken',values.hpDamage??0,'number'):'')+cdNote;
   const checkbox=(name,label,checked)=>`<label class="od-check"><input name="${name}" type="checkbox" ${checked?'checked':''}>${esc(label)}</label>`;
   const values={...existing,kind:type,acceptsMagazines:existing.acceptsMagazines!==false};
@@ -25,11 +26,12 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
     values.bonuses.skills=merged;values.bonuses.skillCategories=categories;
   }
   for(const key of Object.keys(values.bonuses?.skills||{}))if(!skillChoices.some(([k])=>k===key))skillChoices.push([key,key]);
-  dialog.innerHTML=`<form><h2>${existing.id?'Edit item':'New item'}</h2>${select('kind','Type',ITEM_TYPES,type)}${field('name','Name',existing.name||'')}${field('quantity','Quantity / ammo reserve',existing.quantity??1,'number',999999)}<div data-type-fields></div><label>Description<textarea name="description" maxlength="2000">${esc(existing.description||'')}</textarea></label><div class="cp-row"><button type="button" data-cancel>Cancel</button><button type="submit">Save</button></div></form>`;
+  dialog.innerHTML=`<form><h2>${existing.id?'Edit item':'New item'}</h2>${existing.id||existing.name?'':'<p class="cp-muted">Or <button type="button" class="od-text-button" data-from-pool>start from the campaign item pool</button> (everything you save is added to it).</p>'}${select('kind','Type',ITEM_TYPES,type)}${field('name','Name',existing.name||'')}${field('quantity','Quantity / ammo reserve',existing.quantity??1,'number',999999)}<div data-type-fields></div><label>Description<textarea name="description" maxlength="2000">${esc(existing.description||'')}</textarea></label><div class="cp-row"><button type="button" data-cancel>Cancel</button><button type="submit">Save</button></div></form>`;
   const form=dialog.querySelector('form'),host=dialog.querySelector('[data-type-fields]');
   // Long optional groups are collapsible: closed while nothing is set, open when something is (or when the user opened them; that choice survives re-renders).
   const sectionState=new Map();
-  const section=(key,title,count,body)=>{const open=sectionState.has(key)?sectionState.get(key):count>0;return '<details class="od-section" data-section="'+key+'" '+(open?'open':'')+'><summary>'+title+(count?'<span class="od-section-count">'+count+' set</span>':'')+'</summary>'+body+'</details>';};
+  // note mode: a short summary of what is inside, kept up to date by refreshNotes (the group stays closed unless asked otherwise).
+  const section=(key,title,count,body,note)=>{const open=sectionState.has(key)?sectionState.get(key):count>0;const badge=note!==undefined?(note?'<span class="od-section-count">'+esc(note)+'</span>':''):(count?'<span class="od-section-count">'+count+' set</span>':'');return '<details class="od-section" data-section="'+key+'" '+(note!==undefined?'':'data-counted ')+(open?'open':'')+'><summary>'+title+badge+'</summary>'+body+'</details>';};
   const rangeEditor=(prefix,value={})=>section('range:'+prefix,'Range penalty reduction · per band',RANGE_BANDS.filter(([key])=>Number(value[key])).length,'<fieldset class="od-range-reduction">'+RANGE_BANDS.map(([key,label])=>field(prefix+key,label,value[key]||0,'number')).join('')+'</fieldset>');
   function bonusEditor(bonuses={},allowSkills=true,allowRange=true) {
     const assigned=Object.entries(bonuses.skills||{}),available=skillChoices.filter(([key])=>!assigned.some(([assignedKey])=>key===assignedKey));
@@ -83,12 +85,12 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
         html+=num('blastRadius','Blast radius · m',values.blastRadius??3,{step:0.5})+num('blastDamage','Damage to Torso · 0 = none',values.blastDamage??0)+num('empStrength','EMP strength · 0 = no EMP',values.empStrength??0)+num('blastPenetration','Armor penetration',values.blastPenetration??0,{min:-99})+'<label>Effect duration · note<input name="effectDuration" maxlength="80" value="'+esc(values.effectDuration||'')+'" placeholder="e.g. 3 rounds"></label>'+'<p class="cp-muted">Thrown at a spot on the map; everyone in the radius is hit: 100% in the inner third, 50% in the middle third, 25% in the outer third. Damage hits the Torso (armor reduced by penetration). Set “Use skill” above (e.g. Throwing) for the throw check, d100 + skill vs a difficulty by distance: up to 5 m none, 5–15 m d100, beyond that d100 +1 per metre over 15. Without a skill the grenade always lands on target with no criticals.</p>';
       }
     }
-    if(kind==='consumable')html+=hpFields();
-    if(kind==='resource')html+=bonusEditor(values.bonuses,true,false)+hpFields();
+    if(kind==='consumable')html+=section('durability','Critical durability (CD)',0,hpFields(),'CD '+(values.hp??1));
+    if(kind==='resource')html+=bonusEditor(values.bonuses,true,false)+section('durability','Critical durability (CD)',0,hpFields(),'CD '+(values.hp??1));
     if(kind==='ammo')html+=field('damage','Damage / round',values.damage??0,'number')+field('penetration','Armor penetration',values.penetration??0,'number');
     if(kind==='magazine')html+=field('capacity','Capacity',values.capacity??6,'number')+field('loaded','Rounds · GM correction',values.loaded??0,'number')+select('loadedAmmoId','Ammunition', [['','Empty'],...ammunition.map(a=>[a.id,a.name])],values.loadedAmmoId||'');
     if(kind==='weapon') {
-      html+=select('weaponKind','Weapon type',[['melee','Melee'],['ranged','Ranged']],values.weaponKind||'melee')+field('accuracy','Accuracy',values.accuracy??0,'number')+emp(kind)+hpFields();
+      html+=select('weaponKind','Weapon type',[['melee','Melee'],['ranged','Ranged']],values.weaponKind||'melee')+field('accuracy','Accuracy',values.accuracy??0,'number')+electronics(kind);
       if(values.weaponKind==='ranged') {
         html+=select('weaponCategory','Weapon category',WEAPON_CATEGORIES,values.weaponCategory||'')+rangeEditor('weaponRange:',values.rangeReduction);
         html+=checkbox('acceptsMagazines','Accepts detachable magazines',values.acceptsMagazines);
@@ -98,22 +100,36 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
       else html+=field('damage','Damage',values.damage??0,'number');
     }
     if(['armor','shield','implant'].includes(kind)) {
-      html+=field('armor','Armor',values.armor??0,'number')+field('criticalMax',kind==='implant'?'Body part CD bonus':'CD',values.criticalMax??1,'number')+(kind==='implant'?'':field('criticalDamage','CD taken',values.criticalDamage??0,'number'))+'<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots · choose allowed parts</legend>'+[['any','Any part'],...parts,...values.slots.filter(key=>key!=='any'&&!parts.some(([k])=>k===key)).map(key=>[key,key])].map(([key,label])=>checkbox('equipmentSlot',label,values.slots.includes(key)).replace('name="equipmentSlot"','name="equipmentSlot" value="'+esc(key)+'"')).join('')+'</fieldset>';
-      html+=emp(kind);
-      html+=kind==='implant'?'<p class="cp-muted">Body part CD bonus: adds to the critical durability (CD) of the body part it is installed in. Equipping does not heal wounds.</p>':'<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is destroyed.</p>';
-      if(kind==='implant')html+=hpFields();
+      html+=field('armor','Armor',values.armor??0,'number')+field('criticalMax',kind==='implant'?'Body part CD bonus':'CD',values.criticalMax??1,'number')+(kind==='implant'?'':field('criticalDamage','CD taken',values.criticalDamage??0,'number'))+(kind==='implant'?'<p class="cp-muted">Body part CD bonus: adds to the critical durability (CD) of the body part it is installed in. Equipping does not heal wounds.</p>':'<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is destroyed.</p>')+'<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots · choose allowed parts</legend>'+[['any','Any part'],...parts,...values.slots.filter(key=>key!=='any'&&!parts.some(([k])=>k===key)).map(key=>[key,key])].map(([key,label])=>checkbox('equipmentSlot',label,values.slots.includes(key)).replace('name="equipmentSlot"','name="equipmentSlot" value="'+esc(key)+'"')).join('')+'</fieldset>';
+      html+=electronics(kind);
       if(kind==='implant')html+=checkbox('playerRemovable','Player may equip / remove this implant',values.playerRemovable)+bonusEditor(values.bonuses,true,false)+`<fieldset><legend>Granted abilities · available only while equipped</legend><div data-abilities>${(values.abilities||[]).map(abilityRow).join('')}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
     }
     host.innerHTML=html;
+    // Slots and abilities are wrapped into the same collapsible groups after rendering (slots stay open until one is chosen).
+    const wrap=(el,key,title,open)=>{if(!el)return;const d=document.createElement('details');d.className='od-section';d.dataset.section=key;d.open=sectionState.has(key)?sectionState.get(key):open;const summary=document.createElement('summary');summary.textContent=title;el.replaceWith(d);d.append(summary,el);el.querySelector(':scope>legend')?.remove();};
+    wrap(host.querySelector('[data-equipment-slots]'),'slots','Equipment slots',!(values.slots||[]).length);
+    wrap(host.querySelector('[data-abilities]')?.closest('fieldset'),'abilities','Granted abilities · available only while equipped',(values.abilities||[]).length>0);
+    refreshNotes();
     if(form.elements.weaponCategory&&!existing.id)form.elements.weaponCategory.required=true;
     // Bonus inputs accept signed modifiers.
     for(const input of host.querySelectorAll('[name^="attr:"],[name^="skill:"]'))input.min='-999';
     form.elements.quantity.closest('label').hidden=kind==='weapon'||(kind==='magazine'&&!!existing.id);
   }
+  // Short summaries in the group titles: electronics, durability, slots, abilities.
+  const setNote=(key,text)=>{const d=form.querySelector('details[data-section="'+key+'"]');if(!d)return;const summary=d.querySelector(':scope>summary');let n=summary.querySelector('.od-section-count');if(!text){n?.remove();return;}if(!n){n=document.createElement('span');n.className='od-section-count';summary.append(n);}n.textContent=text;};
+  function refreshNotes() {
+    const f=form.elements,plural=(n,one,many)=>n+' '+(n===1?one:many);
+    if(f.electronic)setNote('electronics',(f.electronic.checked?'⚡ EMP '+(Number(f.empProtection?.value)||0):'Not electronic')+(f.hp?' · CD '+(Number(f.hp.value)||0):''));
+    else if(f.hp)setNote('durability','CD '+(Number(f.hp.value)||0));
+    if(form.querySelector('[data-equipment-slots]')){const on=[...form.querySelectorAll('[name="equipmentSlot"]:checked')];setNote('slots',!on.length?'none selected':on.some(c=>c.value==='any')?'Any part':plural(on.length,'part','parts'));}
+    if(form.querySelector('[data-abilities]')){const n=form.querySelectorAll('.od-ability-row').length;setNote('abilities',n?plural(n,'ability','abilities'):'none');}
+  }
+  form.addEventListener('input',refreshNotes);form.addEventListener('change',()=>refreshNotes());form.addEventListener('click',()=>setTimeout(refreshNotes,0));
   // The "N set" badge follows what is typed, for the section and the one around it.
   const countSet=d=>[...d.querySelectorAll('input[type="number"]')].filter(i=>/^(attr:|skill:|bonusRange:|weaponRange:)/.test(i.name)&&Number(i.value)).length;
   form.addEventListener('input',e=>{
     for(let d=e.target.closest?.('details[data-section]');d;d=d.parentElement?.closest('details[data-section]')) {
+      if(!d.hasAttribute('data-counted'))continue;
       const summary=d.querySelector(':scope>summary'),n=countSet(d);let badge=summary.querySelector('.od-section-count');
       if(!n){badge?.remove();continue;}
       if(!badge){badge=document.createElement('span');badge.className='od-section-count';summary.append(badge);}
@@ -142,8 +158,8 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
   document.body.append(dialog);render();
   return new Promise(resolve=>{
     const finish=v=>{dialog.close();dialog.remove();resolve(v);};
-    form.querySelector('[data-cancel]').onclick=()=>finish(null);dialog.addEventListener('cancel',e=>{e.preventDefault();finish(null);});
-    form.addEventListener('submit',e=>{e.preventDefault();collect();if(['armor','shield','implant'].includes(values.kind)&&!values.slots.length){host.querySelector('[data-equipment-slots]').insertAdjacentHTML('beforeend','<p class="cp-muted">Choose at least one allowed slot.</p>');return;}if(!values.name.trim()){form.elements.name.setCustomValidity('Enter a name.');form.elements.name.reportValidity();form.elements.name.oninput=()=>form.elements.name.setCustomValidity('');return;}finish(values);});dialog.showModal();
+    form.querySelector('[data-cancel]').onclick=()=>finish(null);form.querySelector('[data-from-pool]')?.addEventListener('click',()=>finish({openPool:true}));dialog.addEventListener('cancel',e=>{e.preventDefault();finish(null);});
+    form.addEventListener('submit',e=>{e.preventDefault();collect();if(['armor','shield','implant'].includes(values.kind)&&!values.slots.length){host.querySelector('details[data-section="slots"]')?.setAttribute('open','');host.querySelector('[data-equipment-slots]').insertAdjacentHTML('beforeend','<p class="cp-muted">Choose at least one allowed slot.</p>');return;}if(!values.name.trim()){form.elements.name.setCustomValidity('Enter a name.');form.elements.name.reportValidity();form.elements.name.oninput=()=>form.elements.name.setCustomValidity('');return;}finish(values);});dialog.showModal();
   });
 }
 export function skillEditor(o,key) {

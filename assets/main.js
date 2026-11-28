@@ -6540,7 +6540,7 @@ function installCompactButtons() {
   installTooltips();
   const enhance = () => {
     for (const button of document.querySelectorAll("button")) {
-      if (button.matches(".cp-attr,.cp-skill-card,.list-item,.od-wide-action,.od-wound-button") || button.querySelector("[data-compact-icon]")) continue;
+      if (button.matches(".cp-attr,.cp-skill-card,.list-item,.od-wide-action,.od-wound-button,.od-text-button") || button.querySelector("[data-compact-icon]")) continue;
       const text2 = button.textContent.trim();
       if (!text2 || text2.length <= 2) continue;
       button.title = text2;
@@ -6721,7 +6721,7 @@ function effectChips(o, gm) {
 }
 function inventoryView(tracker, gm, recipients = []) {
   const o = tracker.odyssey, inv = o.inventory;
-  const edit = (type, id) => gm ? `<button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Edit item">\u270E</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Remove item">\xD7</button>` : "";
+  const edit = (type, id) => gm ? `<button type="button" data-od-action="duplicate-entry" data-entry-type="${type}" data-id="${esc2(id)}">Duplicate</button><button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Edit item">\u270E</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Remove item">\xD7</button>` : "";
   const empPills = (m, isWeapon = false) => {
     const hpMax = Number(m.hp) || 0, hpPill = (m.kind === "implant" || isWeapon) && hpMax ? '<span class="cp-pill' + ((m.hpDamage || 0) >= hpMax ? " bad" : "") + '" title="Critical durability: how many critical hits it can take">CD ' + Math.max(0, hpMax - (m.hpDamage || 0)) + "/" + hpMax + "</span>" : "";
     return (m.electronic ? '<span class="cp-pill" title="Electronic: affected by EMP">\u26A1 EMP ' + (m.empProtection || 0) + "</span>" : "") + hpPill + (m.offline ? '<span class="cp-pill bad">' + (m.offline === "burned" ? "Burned out" : "Offline" + (m.offlineNote ? " \xB7 " + esc2(m.offlineNote) : "")) + "</span>" : "");
@@ -7245,6 +7245,10 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     return '<div class="od-emp-row"><label class="od-check"><input name="electronic" type="checkbox" ' + (on ? "checked" : "") + '>Electronic: affected by EMP</label><label class="od-emp-protection" ' + (on ? "" : "hidden") + '>EMP protection<input name="empProtection" type="number" min="-99" max="999" step="1" value="' + esc2(protection) + '"></label></div>';
   };
   const cdNote = '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is burned out or destroyed.' + (existing.id ? " CD taken: critical damage already suffered (GM correction)." : "") + "</p>";
+  const electronics = (kind) => {
+    const on = values.electronic ?? (kind === "implant" || kind === "weapon"), prot = values.empProtection ?? (kind === "weapon" ? 10 : kind === "implant" ? -10 : 0);
+    return section("electronics", "Electronics & durability", 0, emp(kind) + (kind === "armor" || kind === "shield" ? "" : hpFields()), (on ? "\u26A1 EMP " + prot : "Not electronic") + (kind === "armor" || kind === "shield" ? "" : " \xB7 CD " + (values.hp ?? 1)));
+  };
   const hpFields = () => field("hp", "CD", values.hp ?? 1, "number") + (existing.id ? field("hpDamage", "CD taken", values.hpDamage ?? 0, "number") : "") + cdNote;
   const checkbox = (name, label, checked) => `<label class="od-check"><input name="${name}" type="checkbox" ${checked ? "checked" : ""}>${esc2(label)}</label>`;
   const values = { ...existing, kind: type, acceptsMagazines: existing.acceptsMagazines !== false };
@@ -7267,12 +7271,13 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     values.bonuses.skillCategories = categories;
   }
   for (const key of Object.keys(values.bonuses?.skills || {})) if (!skillChoices.some(([k]) => k === key)) skillChoices.push([key, key]);
-  dialog.innerHTML = `<form><h2>${existing.id ? "Edit item" : "New item"}</h2>${select("kind", "Type", ITEM_TYPES, type)}${field("name", "Name", existing.name || "")}${field("quantity", "Quantity / ammo reserve", existing.quantity ?? 1, "number", 999999)}<div data-type-fields></div><label>Description<textarea name="description" maxlength="2000">${esc2(existing.description || "")}</textarea></label><div class="cp-row"><button type="button" data-cancel>Cancel</button><button type="submit">Save</button></div></form>`;
+  dialog.innerHTML = `<form><h2>${existing.id ? "Edit item" : "New item"}</h2>${existing.id || existing.name ? "" : '<p class="cp-muted">Or <button type="button" class="od-text-button" data-from-pool>start from the campaign item pool</button> (everything you save is added to it).</p>'}${select("kind", "Type", ITEM_TYPES, type)}${field("name", "Name", existing.name || "")}${field("quantity", "Quantity / ammo reserve", existing.quantity ?? 1, "number", 999999)}<div data-type-fields></div><label>Description<textarea name="description" maxlength="2000">${esc2(existing.description || "")}</textarea></label><div class="cp-row"><button type="button" data-cancel>Cancel</button><button type="submit">Save</button></div></form>`;
   const form = dialog.querySelector("form"), host = dialog.querySelector("[data-type-fields]");
   const sectionState = /* @__PURE__ */ new Map();
-  const section = (key, title, count2, body) => {
+  const section = (key, title, count2, body, note) => {
     const open = sectionState.has(key) ? sectionState.get(key) : count2 > 0;
-    return '<details class="od-section" data-section="' + key + '" ' + (open ? "open" : "") + "><summary>" + title + (count2 ? '<span class="od-section-count">' + count2 + " set</span>" : "") + "</summary>" + body + "</details>";
+    const badge = note !== void 0 ? note ? '<span class="od-section-count">' + esc2(note) + "</span>" : "" : count2 ? '<span class="od-section-count">' + count2 + " set</span>" : "";
+    return '<details class="od-section" data-section="' + key + '" ' + (note !== void 0 ? "" : "data-counted ") + (open ? "open" : "") + "><summary>" + title + badge + "</summary>" + body + "</details>";
   };
   const rangeEditor = (prefix, value = {}) => section("range:" + prefix, "Range penalty reduction \xB7 per band", RANGE_BANDS.filter(([key]) => Number(value[key])).length, '<fieldset class="od-range-reduction">' + RANGE_BANDS.map(([key, label]) => field(prefix + key, label, value[key] || 0, "number")).join("") + "</fieldset>");
   function bonusEditor(bonuses = {}, allowSkills = true, allowRange = true) {
@@ -7354,12 +7359,12 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
         html += num2("blastRadius", "Blast radius \xB7 m", values.blastRadius ?? 3, { step: 0.5 }) + num2("blastDamage", "Damage to Torso \xB7 0 = none", values.blastDamage ?? 0) + num2("empStrength", "EMP strength \xB7 0 = no EMP", values.empStrength ?? 0) + num2("blastPenetration", "Armor penetration", values.blastPenetration ?? 0, { min: -99 }) + '<label>Effect duration \xB7 note<input name="effectDuration" maxlength="80" value="' + esc2(values.effectDuration || "") + '" placeholder="e.g. 3 rounds"></label><p class="cp-muted">Thrown at a spot on the map; everyone in the radius is hit: 100% in the inner third, 50% in the middle third, 25% in the outer third. Damage hits the Torso (armor reduced by penetration). Set \u201CUse skill\u201D above (e.g. Throwing) for the throw check, d100 + skill vs a difficulty by distance: up to 5 m none, 5\u201315 m d100, beyond that d100 +1 per metre over 15. Without a skill the grenade always lands on target with no criticals.</p>';
       }
     }
-    if (kind === "consumable") html += hpFields();
-    if (kind === "resource") html += bonusEditor(values.bonuses, true, false) + hpFields();
+    if (kind === "consumable") html += section("durability", "Critical durability (CD)", 0, hpFields(), "CD " + (values.hp ?? 1));
+    if (kind === "resource") html += bonusEditor(values.bonuses, true, false) + section("durability", "Critical durability (CD)", 0, hpFields(), "CD " + (values.hp ?? 1));
     if (kind === "ammo") html += field("damage", "Damage / round", values.damage ?? 0, "number") + field("penetration", "Armor penetration", values.penetration ?? 0, "number");
     if (kind === "magazine") html += field("capacity", "Capacity", values.capacity ?? 6, "number") + field("loaded", "Rounds \xB7 GM correction", values.loaded ?? 0, "number") + select("loadedAmmoId", "Ammunition", [["", "Empty"], ...ammunition.map((a) => [a.id, a.name])], values.loadedAmmoId || "");
     if (kind === "weapon") {
-      html += select("weaponKind", "Weapon type", [["melee", "Melee"], ["ranged", "Ranged"]], values.weaponKind || "melee") + field("accuracy", "Accuracy", values.accuracy ?? 0, "number") + emp(kind) + hpFields();
+      html += select("weaponKind", "Weapon type", [["melee", "Melee"], ["ranged", "Ranged"]], values.weaponKind || "melee") + field("accuracy", "Accuracy", values.accuracy ?? 0, "number") + electronics(kind);
       if (values.weaponKind === "ranged") {
         html += select("weaponCategory", "Weapon category", WEAPON_CATEGORIES, values.weaponCategory || "") + rangeEditor("weaponRange:", values.rangeReduction);
         html += checkbox("acceptsMagazines", "Accepts detachable magazines", values.acceptsMagazines);
@@ -7368,20 +7373,66 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
       } else html += field("damage", "Damage", values.damage ?? 0, "number");
     }
     if (["armor", "shield", "implant"].includes(kind)) {
-      html += field("armor", "Armor", values.armor ?? 0, "number") + field("criticalMax", kind === "implant" ? "Body part CD bonus" : "CD", values.criticalMax ?? 1, "number") + (kind === "implant" ? "" : field("criticalDamage", "CD taken", values.criticalDamage ?? 0, "number")) + '<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots \xB7 choose allowed parts</legend>' + [["any", "Any part"], ...parts, ...values.slots.filter((key) => key !== "any" && !parts.some(([k]) => k === key)).map((key) => [key, key])].map(([key, label]) => checkbox("equipmentSlot", label, values.slots.includes(key)).replace('name="equipmentSlot"', 'name="equipmentSlot" value="' + esc2(key) + '"')).join("") + "</fieldset>";
-      html += emp(kind);
-      html += kind === "implant" ? '<p class="cp-muted">Body part CD bonus: adds to the critical durability (CD) of the body part it is installed in. Equipping does not heal wounds.</p>' : '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is destroyed.</p>';
-      if (kind === "implant") html += hpFields();
+      html += field("armor", "Armor", values.armor ?? 0, "number") + field("criticalMax", kind === "implant" ? "Body part CD bonus" : "CD", values.criticalMax ?? 1, "number") + (kind === "implant" ? "" : field("criticalDamage", "CD taken", values.criticalDamage ?? 0, "number")) + (kind === "implant" ? '<p class="cp-muted">Body part CD bonus: adds to the critical durability (CD) of the body part it is installed in. Equipping does not heal wounds.</p>' : '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is destroyed.</p>') + '<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots \xB7 choose allowed parts</legend>' + [["any", "Any part"], ...parts, ...values.slots.filter((key) => key !== "any" && !parts.some(([k]) => k === key)).map((key) => [key, key])].map(([key, label]) => checkbox("equipmentSlot", label, values.slots.includes(key)).replace('name="equipmentSlot"', 'name="equipmentSlot" value="' + esc2(key) + '"')).join("") + "</fieldset>";
+      html += electronics(kind);
       if (kind === "implant") html += checkbox("playerRemovable", "Player may equip / remove this implant", values.playerRemovable) + bonusEditor(values.bonuses, true, false) + `<fieldset><legend>Granted abilities \xB7 available only while equipped</legend><div data-abilities>${(values.abilities || []).map(abilityRow).join("")}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
     }
     host.innerHTML = html;
+    const wrap = (el, key, title, open) => {
+      if (!el) return;
+      const d = document.createElement("details");
+      d.className = "od-section";
+      d.dataset.section = key;
+      d.open = sectionState.has(key) ? sectionState.get(key) : open;
+      const summary = document.createElement("summary");
+      summary.textContent = title;
+      el.replaceWith(d);
+      d.append(summary, el);
+      el.querySelector(":scope>legend")?.remove();
+    };
+    wrap(host.querySelector("[data-equipment-slots]"), "slots", "Equipment slots", !(values.slots || []).length);
+    wrap(host.querySelector("[data-abilities]")?.closest("fieldset"), "abilities", "Granted abilities \xB7 available only while equipped", (values.abilities || []).length > 0);
+    refreshNotes();
     if (form.elements.weaponCategory && !existing.id) form.elements.weaponCategory.required = true;
     for (const input of host.querySelectorAll('[name^="attr:"],[name^="skill:"]')) input.min = "-999";
     form.elements.quantity.closest("label").hidden = kind === "weapon" || kind === "magazine" && !!existing.id;
   }
+  const setNote = (key, text2) => {
+    const d = form.querySelector('details[data-section="' + key + '"]');
+    if (!d) return;
+    const summary = d.querySelector(":scope>summary");
+    let n2 = summary.querySelector(".od-section-count");
+    if (!text2) {
+      n2?.remove();
+      return;
+    }
+    if (!n2) {
+      n2 = document.createElement("span");
+      n2.className = "od-section-count";
+      summary.append(n2);
+    }
+    n2.textContent = text2;
+  };
+  function refreshNotes() {
+    const f = form.elements, plural = (n2, one, many) => n2 + " " + (n2 === 1 ? one : many);
+    if (f.electronic) setNote("electronics", (f.electronic.checked ? "\u26A1 EMP " + (Number(f.empProtection?.value) || 0) : "Not electronic") + (f.hp ? " \xB7 CD " + (Number(f.hp.value) || 0) : ""));
+    else if (f.hp) setNote("durability", "CD " + (Number(f.hp.value) || 0));
+    if (form.querySelector("[data-equipment-slots]")) {
+      const on = [...form.querySelectorAll('[name="equipmentSlot"]:checked')];
+      setNote("slots", !on.length ? "none selected" : on.some((c) => c.value === "any") ? "Any part" : plural(on.length, "part", "parts"));
+    }
+    if (form.querySelector("[data-abilities]")) {
+      const n2 = form.querySelectorAll(".od-ability-row").length;
+      setNote("abilities", n2 ? plural(n2, "ability", "abilities") : "none");
+    }
+  }
+  form.addEventListener("input", refreshNotes);
+  form.addEventListener("change", () => refreshNotes());
+  form.addEventListener("click", () => setTimeout(refreshNotes, 0));
   const countSet = (d) => [...d.querySelectorAll('input[type="number"]')].filter((i) => /^(attr:|skill:|bonusRange:|weaponRange:)/.test(i.name) && Number(i.value)).length;
   form.addEventListener("input", (e) => {
     for (let d = e.target.closest?.("details[data-section]"); d; d = d.parentElement?.closest("details[data-section]")) {
+      if (!d.hasAttribute("data-counted")) continue;
       const summary = d.querySelector(":scope>summary"), n2 = countSet(d);
       let badge = summary.querySelector(".od-section-count");
       if (!n2) {
@@ -7483,6 +7534,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
       resolve(v);
     };
     form.querySelector("[data-cancel]").onclick = () => finish(null);
+    form.querySelector("[data-from-pool]")?.addEventListener("click", () => finish({ openPool: true }));
     dialog.addEventListener("cancel", (e) => {
       e.preventDefault();
       finish(null);
@@ -7491,6 +7543,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
       e.preventDefault();
       collect();
       if (["armor", "shield", "implant"].includes(values.kind) && !values.slots.length) {
+        host.querySelector('details[data-section="slots"]')?.setAttribute("open", "");
         host.querySelector("[data-equipment-slots]").insertAdjacentHTML("beforeend", '<p class="cp-muted">Choose at least one allowed slot.</p>');
         return;
       }
@@ -7996,18 +8049,25 @@ function installCharacterTools(host) {
       status("Implant attack selected. Choose a target in Attack.", "success");
       return;
     }
-    if (action === "add-item" || action === "edit-entry") {
+    if (action === "add-item" || action === "edit-entry" || action === "duplicate-entry") {
       check(tokenId, true);
       const t = host.tracker(token), o = t.odyssey, type = node.dataset.entryType || "item";
-      const existing = action === "edit-entry" ? findInventoryEntry(t, type, id) : null;
-      if (action === "edit-entry" && !existing) throw new Error("Item no longer exists.");
+      const source = action === "add-item" ? null : findInventoryEntry(t, type, id);
+      if (action !== "add-item" && !source) throw new Error("Item no longer exists.");
+      const duplicateOf = (e) => {
+        const c = structuredClone(e);
+        delete c.id;
+        return { ...c, name: (c.name || "Item") + " copy", ...c.kind ? { quantity: 1, equippedPart: "", previousArmor: 0, criticalDamage: 0, hpDamage: 0, offline: "", offlineNote: "", legacyEquipment: false } : {}, ...type === "ammo" ? { quantity: 0 } : {}, ...type === "magazine" ? { quantity: 1 } : {}, ...type.startsWith("weapon-") ? { magazineId: "", hpDamage: 0, offline: "", offlineNote: "", ...c.acceptsMagazines !== false ? { loaded: 0, loadedAmmoId: "" } : {} } : {} };
+      };
+      const existing = action === "duplicate-entry" ? duplicateOf(source) : source;
       const kind = type.startsWith("weapon-") ? "weapon" : type === "item" ? ["item", "tool"].includes(existing?.kind) ? "resource" : existing?.kind === "medical" ? "consumable" : existing?.kind || "resource" : type;
       const values = await itemEditor({ existing: { ...existing, ...type.startsWith("weapon-") ? { weaponKind: type.slice(7) } : {} }, type: kind, skills: Object.entries(o.skills).map(([k]) => [k, o.skillLabels[k] || k, o.skillCategories[k]]), parts: Object.entries(t.body).map(([k, p]) => [k, p.label || k]), ammunition: o.ammunition, magazines: o.inventory.magazines });
       if (!values) return;
-      const entryId = existing?.id || newId(), entryType = values.kind === "weapon" ? "weapon-" + values.weaponKind : ["ammo", "magazine"].includes(values.kind) ? values.kind : "item";
+      if (values.openPool) return handle("open-item-pool", node);
+      const entryId = action === "edit-entry" ? existing.id : newId(), entryType = values.kind === "weapon" ? "weapon-" + values.weaponKind : ["ammo", "magazine"].includes(values.kind) ? values.kind : "item";
       let blueprint;
       await mutate(tokenId, (t2) => {
-        saveInventoryEntry(t2, existing ? { type, id } : null, values, entryId);
+        saveInventoryEntry(t2, action === "edit-entry" ? { type, id } : null, values, entryId);
         blueprint = captureBlueprint(sanitize(t2), entryType, entryId);
       }, true);
       try {

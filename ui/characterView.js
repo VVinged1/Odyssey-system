@@ -24,7 +24,7 @@ export function effectChips(o,gm) {
 }
 export function inventoryView(tracker,gm,recipients=[]) {
   const o=tracker.odyssey,inv=o.inventory;
-  const edit=(type,id)=>gm?`<button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc(id)}" aria-label="Edit item">✎</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc(id)}" aria-label="Remove item">×</button>`:'';
+  const edit=(type,id)=>gm?`<button type="button" data-od-action="duplicate-entry" data-entry-type="${type}" data-id="${esc(id)}">Duplicate</button><button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc(id)}" aria-label="Edit item">✎</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc(id)}" aria-label="Remove item">×</button>`:'';
   // EMP: which modules are electronic (with their protection) and which are knocked out.
   const empPills=(m,isWeapon=false)=>{
     const hpMax=Number(m.hp)||0,hpPill=(m.kind==='implant'||isWeapon)&&hpMax?'<span class="cp-pill'+((m.hpDamage||0)>=hpMax?' bad':'')+'" title="Critical durability: how many critical hits it can take">CD '+Math.max(0,hpMax-(m.hpDamage||0))+'/'+hpMax+'</span>':'';

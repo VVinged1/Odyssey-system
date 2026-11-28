@@ -1313,3 +1313,4 @@ body.od-giving,body.od-giving *{cursor:grabbing!important;user-select:none;-webk
 .od-item-editor .od-section:not([open])>:not(summary){display:none}
 .od-item-editor .od-section>fieldset{border:0;margin:0;padding:0 12px 12px}
 .od-item-editor .od-section .od-section{background:transparent}
+.od-text-button{background:none!important;border:0!important;padding:0!important;color:#7cc4ff!important;text-decoration:underline;cursor:pointer;font:inherit}

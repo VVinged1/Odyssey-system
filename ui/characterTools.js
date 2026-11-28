@@ -171,14 +171,18 @@ export function installCharacterTools(host) {
     if(gmActions.includes(action)||action.includes('template')||action.includes('library')||action.startsWith('account-')) check(tokenId,true);
     if(action==='activate-implant'){await host.activateAbility(tokenId,id,node.dataset.abilityId);status('Implant bonuses activated.','success');return;}
     if(action==='implant-attack'){host.selectImplantAttack(tokenId,node.dataset.key);status('Implant attack selected. Choose a target in Attack.','success');return;}
-    if(action==='add-item'||action==='edit-entry') {
+    if(action==='add-item'||action==='edit-entry'||action==='duplicate-entry') {
       check(tokenId,true);const t=host.tracker(token),o=t.odyssey,type=node.dataset.entryType||'item';
-      const existing=action==='edit-entry'?findInventoryEntry(t,type,id):null;
-      if(action==='edit-entry'&&!existing)throw new Error('Item no longer exists.');
+      const source=action==='add-item'?null:findInventoryEntry(t,type,id);
+      if(action!=='add-item'&&!source)throw new Error('Item no longer exists.');
+      // Duplicate: the editor opens as a NEW entry prefilled from the source (unequipped, undamaged, online, not loaded into a weapon).
+      const duplicateOf=e=>{const c=structuredClone(e);delete c.id;return {...c,name:(c.name||'Item')+' copy',...(c.kind?{quantity:1,equippedPart:'',previousArmor:0,criticalDamage:0,hpDamage:0,offline:'',offlineNote:'',legacyEquipment:false}:{}),...(type==='ammo'?{quantity:0}:{}),...(type==='magazine'?{quantity:1}:{}),...(type.startsWith('weapon-')?{magazineId:'',hpDamage:0,offline:'',offlineNote:'',...(c.acceptsMagazines!==false?{loaded:0,loadedAmmoId:''}:{})}:{})};};
+      const existing=action==='duplicate-entry'?duplicateOf(source):source;
       const kind=type.startsWith('weapon-')?'weapon':type==='item'?(['item','tool'].includes(existing?.kind)?'resource':existing?.kind==='medical'?'consumable':existing?.kind||'resource'):type;
       const values=await itemEditor({existing:{...existing,...(type.startsWith('weapon-')?{weaponKind:type.slice(7)}:{})},type:kind,skills:Object.entries(o.skills).map(([k])=>[k,o.skillLabels[k]||k,o.skillCategories[k]]),parts:Object.entries(t.body).map(([k,p])=>[k,p.label||k]),ammunition:o.ammunition,magazines:o.inventory.magazines});if(!values)return;
-      const entryId=existing?.id||newId(),entryType=values.kind==='weapon'?'weapon-'+values.weaponKind:['ammo','magazine'].includes(values.kind)?values.kind:'item';let blueprint;
-      await mutate(tokenId,t=>{saveInventoryEntry(t,existing?{type,id}:null,values,entryId);blueprint=captureBlueprint(sanitize(t),entryType,entryId);},true);
+      if(values.openPool)return handle('open-item-pool',node);
+      const entryId=action==='edit-entry'?existing.id:newId(),entryType=values.kind==='weapon'?'weapon-'+values.weaponKind:['ammo','magazine'].includes(values.kind)?values.kind:'item';let blueprint;
+      await mutate(tokenId,t=>{saveInventoryEntry(t,action==='edit-entry'?{type,id}:null,values,entryId);blueprint=captureBlueprint(sanitize(t),entryType,entryId);},true);
       try{await putBlueprints([blueprint]);}catch(e){throw new Error('Item saved on character; campaign pool was not updated: '+e.message);}
     } else if(action==='open-item-pool') {
       await requirePoolGM();await readPool();await scanPool(true);await readPool();

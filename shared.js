@@ -1,5 +1,6 @@
 import { normalizeEffects, effectiveOdyssey, reconcileEquipment, setCombinedPartHp, setCombinedPartMax, ARMOR_TRAINING } from "./characterRules.js";
 import { normalizeInventory } from "./inventory.js";
+import { normalizeMovement } from "./movement.js";
 import OBR, { Command, buildPath, isImage } from "@owlbear-rodeo/sdk";
 import { sanitizeAmmunition, sanitizeMagazine } from "./ammunition.js";
 
@@ -124,7 +125,7 @@ export const DEFAULT_TRACKER_DATA = {
       Magic: 0,
     },
     inventory: { version: 3, items: [], magazines: [], baseArmor: {}, baseMax: {} },
-    effects: [], preferences: {parryMode:"off"}, empShield: 0, empVersion: 2,
+    effects: [], preferences: {parryMode:"off"}, empShield: 0, empVersion: 2, movement: {spent: 0, last: null, moves: []},
     ammunition: [],
     weapons: {
       melee: [],
@@ -378,6 +379,7 @@ export function sanitizeOdysseyData(raw) {
   const inventoryRaw = migrateEmp && Array.isArray(raw.inventory?.items) ? {...raw.inventory, items: raw.inventory.items.map(i => i && typeof i === 'object' ? {...i, ...(i.kind === 'implant' && !Number(i.empProtection) ? {empProtection: -10} : {}), ...(i.hp === undefined ? {hp: 1} : {})} : i)} : raw.inventory;
   next.inventory = normalizeInventory(inventoryRaw, next.weapons.ranged,'',next.skillLabels);
   next.effects = normalizeEffects(raw.effects);
+  next.movement = normalizeMovement(raw.movement);
   next.empShield = clamp(Math.trunc(Number(raw.empShield) || 0), -99, 999); // character-wide EMP shielding added to every module's check
   if(raw.vehicle?.enabled)next.vehicle={enabled:true,pilotTokenId:String(raw.vehicle.pilotTokenId||'').trim().slice(0,120)};
   next.preferences = {parryMode: ["off","1","2","3","4","5"].includes(raw.preferences?.parryMode) ? raw.preferences.parryMode : "off"};

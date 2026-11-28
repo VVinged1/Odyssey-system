@@ -158,6 +158,7 @@ export function installCharacterTools(host) {
   }
   document.addEventListener('pointerdown',event=>{const grip=event.target.closest?.('[data-give-drag]');if(grip)startDrag(grip,event);});
   async function handle(action,node) {
+    if(action==='move-undo'||action==='move-restore'){const id=node.closest('#selectedTokenPanel')?.dataset.tokenId||host.getToken()?.id;if(!id)return;if(action==='move-undo')await host.undoMove(id);else{await host.restoreMovement(id);status('Movement restored.','success');}return;}
     if(action==='vehicle-toggle'||action==='vehicle-enter'||action==='vehicle-exit'){
       const vehicle=getToken(),data=vehicle&&host.tracker(vehicle);if(!vehicle||vehicle.visible===false&&getRole()!=='GM')throw Error('Vehicle is unavailable.');
       if(action==='vehicle-toggle'){if(getRole()!=='GM')throw Error('Only the GM can configure vehicles.');if(data.odyssey.vehicle?.pilotTokenId)throw Error('Exit the vehicle before changing its type.');await host.setVehicle(vehicle.id,!data.odyssey.vehicle?.enabled);}
@@ -334,6 +335,12 @@ export function installCharacterTools(host) {
     const tokenId=input.closest('#selectedTokenPanel')?.dataset.tokenId||host.getToken()?.id;if(!tokenId)return;
     const value=Math.max(-99,Math.min(999,Math.trunc(Number(input.value)||0)));
     mutate(tokenId,t=>{t.odyssey.empShield=value;},true).catch(error=>status(error.message,'error'));
+  });
+  // GM: correct what a character has spent this turn; toggle free moves for the GM's own client.
+  document.addEventListener('change',event=>{
+    const spent=event.target.closest?.('[data-move-spent]');
+    if(spent){const id=spent.closest('#selectedTokenPanel')?.dataset.tokenId||host.getToken()?.id;if(id)host.setMovementSpent(id,Number(spent.value)||0).catch(error=>status(error.message,'error'));return;}
+    const free=event.target.closest?.('[data-move-free]');if(free)host.setFreeMove?.(free.checked);
   });
   // Usable item cards behave like buttons for the keyboard.
   document.addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&event.target.matches?.('.od-item-usable[data-od-action]')){event.preventDefault();event.target.click();}});

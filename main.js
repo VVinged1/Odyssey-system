@@ -2,6 +2,7 @@ import {playerBodyPartsView} from './ui/playerBodyParts.js';
 import {implantAttacks,resolveAbilitySkill,activateImplantAbility} from './implantAbilities.js';
 import {applyCheckedItemUse,itemUseSummary} from './itemUse.js';
 import {scanSceneWalls} from './wallScan.js';
+import {movementBudget,recordMove,undoMove,resetMovement,setSpent,remainingMovement,crossedLimit,round1,MOVE_JITTER_PX} from './movement.js';
 import {applyEmp} from './emp.js';
 import {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,resolveThrowCheck,rollThrowCheck,wallSegments,wallStats,lineBlocked} from './grenade.js';
 import {createFieldDrafts,createTokenWriteQueue} from './fieldDrafts.js';
@@ -17,7 +18,7 @@ import { attributeCards, skillCards, effectChips } from "./ui/characterView.js";
 import { installCharacterTools, formDialog } from "./ui/characterTools.js";
 import { profileData } from "./profiles.js";
 import { swapMagazine } from "./inventory.js";
-import { Command, buildImage, buildPath, buildRuler, buildShape } from "@owlbear-rodeo/sdk";
+import { Command, buildImage, buildLabel, buildPath, buildRuler, buildShape } from "@owlbear-rodeo/sdk";
 import { reloadMagazine, getAmmoShot, consumeAmmo, effectiveArmor } from "./ammunition.js";
 import {
   ABILITIES_SKILL_CATEGORY,
@@ -143,6 +144,7 @@ const ui = {
   syncBtn: document.getElementById("syncBtn"),
   scanWallsBtn: document.getElementById("scanWallsBtn"),
   zonesBtn: document.getElementById("zonesBtn"),
+  newTurnBtn: document.getElementById("newTurnBtn"),
   statusBox: document.getElementById("statusBox"),
   selectionHint: document.getElementById("selectionHint"),
   selectedTokenPanel: document.getElementById("selectedTokenPanel"),
@@ -216,6 +218,7 @@ function setLocalSceneItems(items) {
 
 function setSelectionState(selection) {
   selectionIds = selection ?? [];
+  scheduleMovementSync();
 }
 
 function setPartyPlayersState(players) {
@@ -2354,6 +2357,7 @@ function legacyRenderSelectedToken() {
 
       ${renderOwnerFields({ odyssey }, odysseyOwnerDisabled)}
       ${renderCharacteristicsBlock({ odyssey }, odysseyOwnerDisabled)}
+      ${renderMovementBlock(token)}
       ${renderSkillsBlock({ odyssey }, odysseyOwnerDisabled)}
       ${renderCombatBlock(token, { odyssey }, tokenLocked)}
       ${renderDiceBlock(token, { odyssey }, tokenLocked)}
@@ -3433,6 +3437,7 @@ function renderSelectedToken() {
       ${characterTools?characterTools.renderVehicle(token):''}
       ${canUseToken(token) ? effectChips(odyssey,isEditable()) : ""}
       ${canUseToken(token) ? renderCharacteristicsBlock({ odyssey }) : ""}
+      ${renderMovementBlock(token)}
       ${canUseToken(token) ? renderEnglishSkillsBlock({ odyssey }, gmOnlyDisabled) : ""}
       ${canUseToken(token) && characterTools ? renderCollapsibleSection("Items", characterTools.renderInventory(data), false) : ""}
 
@@ -3578,6 +3583,7 @@ function renderAllCharacters() {
 function render() {
   ui.roleBadge.textContent = playerRole === "GM" ? "GM" : "PLAYER";
   if (ui.scanWallsBtn) ui.scanWallsBtn.hidden = playerRole !== "GM";
+  if (ui.newTurnBtn) ui.newTurnBtn.hidden = playerRole !== "GM";
   if (ui.zonesBtn) { ui.zonesBtn.hidden = playerRole !== "GM"; refreshZonesButton(); }
 
 
@@ -5235,6 +5241,139 @@ async function reconcileCloudEffectsOnScene() {
   }
 }
 
+// ---- Movement ---------------------------------------------------------------------------------
+// The GM's client watches where tokens are dropped. Each move is measured with the scene grid (same rules as the ruler), added to
+// what the character spent this turn, and checked against the walls: a move through a blocking wall is put back. Going over the
+// budget is allowed (a warning, the GM can send the token back). The budget is renewed when the token becomes the active one in the
+// initiative tracker, or by the GM ("New turn" / "Restore").
+const INITIATIVE_META_KEY = "com.codex.odyssey-initiative/metadata";
+const MOVE_OVERLAY_KEY = "com.codex.body-hp/move-overlay";
+let gmFreeMove = false; // GM only: the GM's own moves are not counted or blocked
+const movementBaseline = new Map(), lastActiveTurn = new Map();
+let movementTimer = null, movementRunning = false, movementAgain = false;
+function scheduleMovementSync() {
+  if (movementTimer) clearTimeout(movementTimer);
+  movementTimer = setTimeout(() => { movementTimer = null; void runMovementSync(); }, 150);
+}
+async function runMovementSync() {
+  if (movementRunning) { movementAgain = true; return; }
+  movementRunning = true;
+  try { do { movementAgain = false; await processMovement(); await requestMovementOverlays(); } while (movementAgain); }
+  catch (error) { console.warn("[Odyssey] Movement sync failed", error); } finally { movementRunning = false; }
+}
+const movementTokens = () => characterListCache.filter((t) => getTrackerData(t).enabled && !getTrackerData(t).odyssey.vehicle?.enabled);
+async function processMovement() {
+  if (playerRole !== "GM") return;
+  const tokens = movementTokens();
+  if (!tokens.length) return;
+  const measure = await sceneMeasure(), walls = wallSegments(sceneItems);
+  for (const token of tokens) {
+    const data = getTrackerData(token), name = getCharacterName(token);
+    let movement = data.odyssey.movement, changed = false, note = null;
+    // A new turn in the initiative tracker renews the budget.
+    const active = token.metadata?.[INITIATIVE_META_KEY]?.active === true, wasActive = lastActiveTurn.get(token.id);
+    lastActiveTurn.set(token.id, active);
+    if (active && wasActive === false) { movement = resetMovement(movement); changed = true; }
+    const pos = { x: token.position.x, y: token.position.y }, last = movement.last ?? movementBaseline.get(token.id);
+    if (!last) movementBaseline.set(token.id, pos); // first sight: remember where it stands, nothing is written
+    else if (Math.hypot(pos.x - last.x, pos.y - last.y) > MOVE_JITTER_PX) {
+      if (gmFreeMove && token.lastModifiedUserId === playerId) { movement = { ...movement, last: pos }; changed = true; }
+      else {
+        const center = await tokenCenter(token), from = { x: center.x - (pos.x - last.x), y: center.y - (pos.y - last.y) };
+        if (lineBlocked(from, center, walls)) {
+          // Walls are hard: the token goes back where it was.
+          await queueTrackerWrite(token.id, () => OBR.scene.items.updateItems([token.id], (items) => { for (const item of items) item.position = { x: last.x, y: last.y }; }));
+          note = [`🧱 ${name}'s move was blocked by a wall and put back`, `${name} tried to move through a wall; the token was returned to its previous position.`, "info"];
+        } else {
+          const meters = await measure(last, pos);
+          if (meters != null) {
+            const budget = movementBudget(getOdysseyData(token)), before = movement.spent;
+            movement = recordMove(movement, { from: last, to: pos, meters: round1(meters) }); changed = true;
+            if (crossedLimit(budget, before, movement.spent)) note = [`🏃 ${name} is over the movement limit`, `${name} has moved ${movement.spent} m of ${round1(budget)} m this turn (over by ${round1(movement.spent - budget)} m). The GM can send the token back or restore movement.`, "error"];
+          }
+        }
+      }
+    }
+    if (changed) await updateTrackerData(token.id, (current) => { const next = structuredClone(current); next.odyssey.movement = movement; return next; });
+    if (note) { setStatus(note[1], note[2] === "error" ? "error" : "info"); try { await pushDebugEntry(note[0], note[1], note[2]); } catch (error) { console.warn("[Odyssey] Movement note was saved; public log failed", error); } }
+  }
+}
+// Take the last step back (the owner or the GM): the token returns and the metres are given back.
+async function undoMovement(tokenId) {
+  const token = getCharacterById(tokenId);
+  if (!token || !canUseToken(token)) throw new Error("You cannot move this character.");
+  const undone = undoMove(getTrackerData(token).odyssey.movement);
+  if (!undone) throw new Error("There is no step to undo.");
+  await queueTrackerWrite(tokenId, () => OBR.scene.items.updateItems([tokenId], (items) => {
+    for (const item of items) {
+      const data = getTrackerData(item); data.odyssey.movement = undone.movement;
+      item.position = { x: undone.move.from.x, y: undone.move.from.y };
+      item.metadata[META_KEY] = sanitizeTrackerData(data);
+    }
+  }));
+  await syncState(); scheduleRender(); scheduleMovementSync();
+  setStatus(`${getCharacterName(token)} stepped back ${undone.move.meters} m.`, "info");
+}
+// GM: give movement back (all of it, or set what was spent), or start a new turn for everyone.
+async function gmChangeMovement(tokenId, change) {
+  if (playerRole !== "GM") throw new Error("Only the GM can change movement.");
+  const ids = tokenId ? [tokenId] : movementTokens().map((t) => t.id);
+  for (const id of ids) await updateTrackerData(id, (current) => { const next = structuredClone(current); next.odyssey.movement = change(next.odyssey.movement); return next; });
+  await syncState(); scheduleRender(); scheduleMovementSync();
+}
+const restoreMovement = (tokenId) => gmChangeMovement(tokenId, resetMovement);
+const setMovementSpent = (tokenId, value) => gmChangeMovement(tokenId, (m) => setSpent(m, value));
+function renderMovementBlock(token) {
+  if (!canUseToken(token) || getTrackerData(token).odyssey.vehicle?.enabled) return "";
+  const data = getTrackerData(token), movement = data.odyssey.movement, budget = round1(movementBudget(getOdysseyData(token))), left = remainingMovement(budget, movement), over = left < 0;
+  const pct = budget > 0 ? Math.min(100, Math.round((movement.spent / budget) * 100)) : 100, gm = playerRole === "GM";
+  return renderCollapsibleSection("Movement", `
+    <div class="od-move" data-movement>
+      <div class="od-move-bar${over ? " over" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${budget}" aria-valuenow="${movement.spent}"><span style="width:${pct}%"></span></div>
+      <div class="cp-row"><b data-movement-text>${movement.spent} / ${budget} m</b><span class="cp-muted">${over ? `over by ${round1(-left)} m` : `${left} m left`}</span>
+        ${movement.moves.length ? '<button type="button" data-od-action="move-undo">Undo last move</button>' : ""}
+        ${gm ? '<button type="button" data-od-action="move-restore">Restore movement</button>' : ""}</div>
+      ${gm ? `<div class="cp-row"><label class="cp-muted od-move-spent">Spent (GM) <input type="number" min="0" max="9999" step="0.5" value="${movement.spent}" data-move-spent aria-label="Movement spent"></label><label class="cp-muted"><input type="checkbox" data-move-free ${gmFreeMove ? "checked" : ""}> My moves are free (not counted, not blocked)</label></div>` : ""}
+      <p class="cp-muted">10 m plus 1 m for every point of Agility above 10 (${data.odyssey.movement.last ? "tracked from where the token was last dropped" : "tracking starts at the next move"}). Walls stop a move; going over only warns.</p>
+    </div>`, true, "movement");
+}
+// Remaining range ring and a label for the selected characters (the viewer's own; the GM sees all). Local to each client.
+let movementOverlayWanted = false, movementOverlayRunner = null;
+function requestMovementOverlays() {
+  movementOverlayWanted = true;
+  movementOverlayRunner ??= (async () => {
+    try { while (movementOverlayWanted) { movementOverlayWanted = false; await applyMovementOverlays(); } } finally { movementOverlayRunner = null; }
+  })();
+  return movementOverlayRunner;
+}
+async function applyMovementOverlays() {
+  const wanted = [];
+  const tokens = characterListCache.filter((t) => selectionIds.includes(t.id) && (playerRole === "GM" || canUseToken(t)) && getTrackerData(t).enabled && !getTrackerData(t).odyssey.vehicle?.enabled);
+  if (tokens.length) {
+    const [dpi, scale] = await Promise.all([OBR.scene.grid.getDpi(), OBR.scene.grid.getScale()]), perCell = distanceMeters(1, scale);
+    for (const token of tokens) {
+      const data = getTrackerData(token), budget = round1(movementBudget(getOdysseyData(token))), left = remainingMovement(budget, data.odyssey.movement);
+      const bounds = await OBR.scene.items.getItemBounds([token.id]), radius = perCell ? (Math.max(0, left) / perCell) * dpi : 0;
+      wanted.push({ id: token.id, center: bounds.center, top: bounds.min.y, radius, over: left < 0, text: `${data.odyssey.movement.spent} / ${budget} m`, left });
+    }
+  }
+  const signature = (w) => JSON.stringify([Math.round(w.center.x), Math.round(w.center.y), Math.round(w.radius), w.text, w.over]);
+  const existing = (await OBR.scene.local.getItems()).filter((i) => i.metadata?.[MOVE_OVERLAY_KEY]);
+  const keep = new Set(), remove = [];
+  for (const item of existing) {
+    const info = item.metadata[MOVE_OVERLAY_KEY], w = wanted.find((x) => x.id === info.token);
+    if (w && info.sig === signature(w) && !keep.has(`${w.id}:${info.part}`)) keep.add(`${w.id}:${info.part}`); else remove.push(item.id);
+  }
+  if (remove.length) await OBR.scene.local.deleteItems(remove);
+  const add = [];
+  for (const w of wanted) {
+    const meta = (part) => ({ [MOVE_OVERLAY_KEY]: { token: w.id, part, sig: signature(w) } }), color = w.over ? "#ef4444" : "#4ade80";
+    if (!keep.has(`${w.id}:ring`) && w.radius > 0) add.push(buildShape().shapeType("CIRCLE").width(w.radius * 2).height(w.radius * 2).position(w.center).fillColor(color).fillOpacity(0.06).strokeColor(color).strokeOpacity(0.55).strokeWidth(2).strokeDash([10, 8]).layer("DRAWING").locked(true).disableHit(true).metadata(meta("ring")).build());
+    if (!keep.has(`${w.id}:label`)) add.push(buildLabel().plainText(w.text).position({ x: w.center.x, y: w.top - 8 }).backgroundColor(w.over ? "#7f1d1d" : "#14532d").backgroundOpacity(0.9).pointerDirection("DOWN").layer("TEXT").locked(true).disableHit(true).metadata(meta("label")).build());
+  }
+  if (add.length) await OBR.scene.local.addItems(add);
+}
+
 async function useCharacterItem(sourceId,itemId,targetId,partName,attribute='') {
   const effectId=crypto.randomUUID();let result,actorName;
   await queueTrackerWrite(sourceId,()=>OBR.scene.items.updateItems([...new Set([sourceId,targetId])],items=>{
@@ -5367,6 +5506,11 @@ function bindUiEvents() {
     void syncState(true).catch((error) => {
       setStatus(error?.message ?? "Refresh failed.", "error");
     });
+  });
+
+  ui.newTurnBtn?.addEventListener("click", () => {
+    if (!isEditable()) { setStatus("Only the GM can start a new turn.", "error"); return; }
+    void restoreMovement(null).then(() => setStatus("Movement restored for everyone.", "success")).catch((error) => setStatus(error?.message ?? "Could not restore movement.", "error"));
   });
 
   ui.zonesBtn?.addEventListener("click", () => {
@@ -5999,7 +6143,7 @@ OBR.onReady(async () => {
       defaultHeight: 860,
     });
     characterTools = installCharacterTools({OBR, sanitize:sanitizeTrackerData, tracker:getTrackerData,
-      getPoolTokens:async()=>(await OBR.scene.items.getItems()).filter(isCharacterToken),getTokens:()=>characterListCache,getEffective:getOdysseyData,activateAbility:async(tokenId,itemId,abilityId)=>{await updateTrackerData(tokenId,current=>{const next=structuredClone(current);activateImplantAbility(next,itemId,abilityId);return next;});await syncState();scheduleRender();}, setVehicle:setVehicleState, selectImplantAttack:(tokenId,key)=>{const token=getCharacterById(tokenId),weapon=getWeaponByName(token,key);syncAttackWeaponInputs(tokenId,key,weapon.damage,weapon.accuracy);const skill=resolveAbilitySkill(getOdysseyData(token),weapon.boundSkill);if(skill)saveAttackDraftValue(tokenId,'skill',skill);scheduleRender();}, useItem:useCharacterItem, transferEntry:transferCharacterEntry, pickPoint:pickGrenadePoint, prepareThrow:prepareGrenadeThrow, commitThrow:commitGrenadeThrow, showBlast:showGrenadeBlast, clearBlast:clearGrenadeBlast, getToken:id => getCharacterById(id ?? activeTokenId), getRole:() => playerRole,
+      getPoolTokens:async()=>(await OBR.scene.items.getItems()).filter(isCharacterToken),getTokens:()=>characterListCache,getEffective:getOdysseyData,activateAbility:async(tokenId,itemId,abilityId)=>{await updateTrackerData(tokenId,current=>{const next=structuredClone(current);activateImplantAbility(next,itemId,abilityId);return next;});await syncState();scheduleRender();}, setVehicle:setVehicleState, selectImplantAttack:(tokenId,key)=>{const token=getCharacterById(tokenId),weapon=getWeaponByName(token,key);syncAttackWeaponInputs(tokenId,key,weapon.damage,weapon.accuracy);const skill=resolveAbilitySkill(getOdysseyData(token),weapon.boundSkill);if(skill)saveAttackDraftValue(tokenId,'skill',skill);scheduleRender();}, useItem:useCharacterItem, transferEntry:transferCharacterEntry, undoMove:undoMovement, restoreMovement, setMovementSpent, setFreeMove:(on)=>{gmFreeMove=!!on;}, pickPoint:pickGrenadePoint, prepareThrow:prepareGrenadeThrow, commitThrow:commitGrenadeThrow, showBlast:showGrenadeBlast, clearBlast:clearGrenadeBlast, getToken:id => getCharacterById(id ?? activeTokenId), getRole:() => playerRole,
       canControl:canUseToken, update:updateTrackerData, refreshOverlay:ensureOverlayForToken,
       render:scheduleRender, status:setStatus, download:downloadTextFile,
       resetDraft:id => { pendingFieldDrafts.clear(id);attackFormDrafts.delete(id); for (const [key,timer] of inputAutosaveTimers) { if (key.startsWith(id+"|")) {clearTimeout(timer);inputAutosaveTimers.delete(key);} } },
@@ -6027,15 +6171,17 @@ OBR.onReady(async () => {
       scheduleRender();
       scheduleSceneSideEffects(items);
       scheduleCloudSync();
+      scheduleMovementSync();
     });
     scheduleCloudSync();
+    scheduleMovementSync();
 
     OBR.scene.local.onChange((items) => {
       setLocalSceneItems(items);
     });
 
     OBR.player.onChange((player) => {
-      if (playerRole !== player.role) scheduleCloudSync();
+      if (playerRole !== player.role) { scheduleCloudSync(); scheduleMovementSync(); }
       playerRole = player.role;
       playerId = player.id ?? playerId;
       playerName = player.name ?? playerName;

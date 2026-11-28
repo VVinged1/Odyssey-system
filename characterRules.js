@@ -7,8 +7,8 @@ export function normalizeBonuses(raw) {
   const clean=(rows,attributes=false)=>Object.fromEntries(Object.entries(rows||{}).filter(([k,v])=>k.length<=80&&!['__proto__','constructor','prototype'].includes(k)&&(!attributes||ATTRIBUTES.includes(k))&&n(v)).slice(0,80).map(([k,v])=>[k,n(v)]));
   const rangeReduction=normalizeRangeReduction(raw?.rangeReduction);
   const skillCategories=Object.fromEntries(Object.keys(clean(raw?.skills)).filter(k=>['combat','applied'].includes(raw?.skillCategories?.[k])).map(k=>[k,raw.skillCategories[k]]));
-  const accuracy=Math.max(-999,Math.min(999,Math.trunc(Number(raw?.accuracy)||0)));
-  return {attributes:clean(raw?.attributes,true),skills:clean(raw?.skills),...(accuracy?{accuracy}:{}),...(Object.keys(skillCategories).length?{skillCategories}:{}),...(Object.keys(rangeReduction).length?{rangeReduction}:{})};
+  const accuracy=Math.max(-999,Math.min(999,Math.trunc(Number(raw?.accuracy)||0))),movement=Math.max(-99,Math.min(99,Math.round((Number(raw?.movement)||0)*2)/2));
+  return {attributes:clean(raw?.attributes,true),skills:clean(raw?.skills),...(accuracy?{accuracy}:{}),...(movement?{movement}:{}),...(Object.keys(skillCategories).length?{skillCategories}:{}),...(Object.keys(rangeReduction).length?{rangeReduction}:{})};
 }
 export function normalizeEffects(raw) {
   const seen=new Set();return (Array.isArray(raw)?raw:[]).slice(0,100).filter(e=>e&&typeof e.id==='string'&&!seen.has(e.id)&&seen.add(e.id)).map(e=>({id:e.id.slice(0,120),name:String(e.name||'Effect').slice(0,120),bonuses:normalizeBonuses(e.bonuses),...(e.duration?{duration:String(e.duration).slice(0,80)}:{}),...(e.sourceItemId?{sourceItemId:String(e.sourceItemId).slice(0,120)}:{})}));
@@ -64,12 +64,13 @@ export function effectiveOdyssey(base) {
     const penalties=armor.key==='light_armor'?{Agility:-1,Endurance:-1}:armor.key==='medium_armor'?{Agility:-2,Endurance:-2,Strength:-2}:{Agility:-4,Endurance:-5,Strength:-4};
     rows.push({id:'armor-penalty',name:`${armor.name} · untrained (${armor.total})`,bonuses:{attributes:penalties,skills:{}},passive:true});
   }
-  o.modifiers={attributes:{},skills:skillMods,accuracy:0};
+  o.modifiers={attributes:{},skills:skillMods,accuracy:0,movement:0};
   for(const row of rows)for(const [k,v] of Object.entries(row.bonuses?.attributes||{}))o.modifiers.attributes[k]=(o.modifiers.attributes[k]||0)+v;
+  o.modifiers.movement=rows.reduce((sum,row)=>sum+(Number(row.bonuses?.movement)||0),0); // metres per turn
   o.modifiers.accuracy=rows.reduce((sum,row)=>sum+(Number(row.bonuses?.accuracy)||0),0); // flat modifier to every attack roll (e.g. smoke)
   for(const k of ATTRIBUTES)o.attributes[k]=Math.max(0,(base.attributes[k]||0)+(o.modifiers.attributes[k]||0));
   o.rangeReduction=Object.fromEntries(RANGE_BANDS.map(([key])=>[key,rows.reduce((sum,row)=>sum+(normalizeRangeReduction(row.bonuses?.rangeReduction)[key]||0),0)]));
-  o.effectRows=rows.filter(r=>Object.keys(r.bonuses?.attributes||{}).length||Number(r.bonuses?.accuracy)||Object.keys(r.bonuses?.skills||{}).length||Object.keys(r.bonuses?.rangeReduction||{}).length);o.armorSummary={...armor,trained};return o;
+  o.effectRows=rows.filter(r=>Object.keys(r.bonuses?.attributes||{}).length||Number(r.bonuses?.accuracy)||Number(r.bonuses?.movement)||Object.keys(r.bonuses?.skills||{}).length||Object.keys(r.bonuses?.rangeReduction||{}).length);o.armorSummary={...armor,trained};return o;
 }
 export function reconcileEquipment(tracker) {
   const inv=tracker.odyssey.inventory;if(!inv)return;

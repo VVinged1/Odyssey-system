@@ -1315,3 +1315,5 @@ body.od-giving,body.od-giving *{cursor:grabbing!important;user-select:none;-webk
 .od-item-editor .od-section .od-section{background:transparent}
 .od-text-button{background:none!important;border:0!important;padding:0!important;color:#7cc4ff!important;text-decoration:underline;cursor:pointer;font:inherit}
 .od-zones-dialog{width:min(480px,calc(100vw - 32px))}.od-zone-row{display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2)}.od-zone-row>span:nth-child(2){flex:1;min-width:0}.od-zone-swatch{width:14px;height:14px;border-radius:50%;flex:none}
+
+.od-move-bar{height:8px;border-radius:4px;background:rgba(255,255,255,.12);overflow:hidden;margin-bottom:6px}.od-move-bar span{display:block;height:100%;background:#4ade80}.od-move-bar.over span{background:#ef4444}.od-move-spent input{width:76px}

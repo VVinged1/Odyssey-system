@@ -32,3 +32,4 @@ export const Command={MOVE:'MOVE',LINE:'LINE',CLOSE:'CLOSE',QUAD:'QUAD',CUBIC:'C
 export const isImage=item=>item?.type==='IMAGE';
 window.odysseyTest={state,setRole(role,id='owner'){state.role=role;state.id=id;emit(state.playerCallbacks,player());},select(id){state.selection=[id];emit(state.playerCallbacks,player());},refresh(){emit(state.itemCallbacks,state.items);},data(id='hero'){return state.items.find(i=>i.id===id).metadata[metadataKey];}};
 export default OBR;
+export const buildLabel=()=>builder('LABEL');

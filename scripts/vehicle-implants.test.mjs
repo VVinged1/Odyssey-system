@@ -10,7 +10,7 @@ import { sanitizeAmmunition, sanitizeMagazine, reloadMagazine, getAmmoShot, cons
 import { makeTemplate, instantiateTemplate, profileData, normalizeLibrary, emptyLibrary, mergeLibraries, readLibrary, writeLibrary, libraryFromScenes, LIBRARY_ITEM_KEY, LIBRARY_STORAGE_KEY } from '../profiles.js';
 import { attributeCards, skillCards, inventoryView } from '../ui/characterView.js';
 const source=readFileSync(new URL('../shared.js',import.meta.url),'utf8').replace(/^import .*;\r?$/gm,'').replace(/^export \{ OBR \};\r?$/gm,'').replace(/^export /gm,'');
-const ctx=vm.createContext({structuredClone,normalizeEffects,effectiveOdyssey,reconcileEquipment,setCombinedPartHp,setCombinedPartMax,ARMOR_TRAINING,normalizeInventory,sanitizeAmmunition,sanitizeMagazine,OBR:{},isImage:item=>item?.type==="IMAGE",console});
+const ctx=vm.createContext({normalizeMovement:(await import("../movement.js")).normalizeMovement,structuredClone,normalizeEffects,effectiveOdyssey,reconcileEquipment,setCombinedPartHp,setCombinedPartMax,ARMOR_TRAINING,normalizeInventory,sanitizeAmmunition,sanitizeMagazine,OBR:{},isImage:item=>item?.type==="IMAGE",console});
 vm.runInContext(source+'\nthis.sanitize=sanitizeTrackerData; this.canControl=canPlayerControlToken; this.getEffective=getOdysseyData;',ctx);
 const sanitize=ctx.sanitize;
 

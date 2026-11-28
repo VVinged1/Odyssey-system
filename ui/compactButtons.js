@@ -20,6 +20,8 @@ function iconFor(text) {
  if(/description/i.test(text))return 'info';
  if(/throw/i.test(text))return 'target';
  if(/^scan|zone/i.test(text))return 'target';
+ if(/^new turn/i.test(text))return 'play';
+ if(/undo/i.test(text))return 'refresh';
  if(/^restore/i.test(text))return 'refresh';
  if(/^copy/i.test(text))return 'copy';
  if(/detonate/i.test(text))return 'attack';

@@ -85,23 +85,17 @@ export function installCharacterTools(host) {
     if(!source||!canControl(source)||host.tracker(source).odyssey.vehicle?.enabled)return [];
     return orderRecipients(source,host.getTokens().filter(t=>t.id!==source.id&&(getRole()==='GM'||t.visible!==false)&&!host.tracker(t).odyssey.vehicle?.enabled));
   };
-  let lastRecipient='';
-  // Shared by the Give button (asks who) and by dropping on a character (already known).
-  async function giveFlow(tokenId,type,id,targetId='') {
+  // Called when an entry is dropped on a character. Stacks ask only for the quantity.
+  async function giveFlow(tokenId,type,id,target) {
     const token=check(tokenId),entry=findInventoryEntry(host.tracker(token),type,id);if(!entry)throw new Error('Item no longer exists.');
     const max=type==='ammo'||type==='item'?Number(entry.quantity)||0:1;if(max<1)throw new Error('Nothing to give.');
-    const list=recipientsFor(token);if(!list.length)throw new Error('There is no other character to give this to.');
-    let target=targetId,quantity=1;
-    if(!target||max>1) {
-      const fields=[];
-      if(!target)fields.push({name:'target',label:'Give to',value:list.some(t=>t.id===lastRecipient)?lastRecipient:'',required:true,options:[['','Choose character'],...list.map(t=>[t.id,t.name||t.id])]});
-      if(max>1)fields.push({name:'quantity',label:'Quantity (1–'+max+')',type:'number',min:1,max,value:1,required:true});
-      const to=target&&list.find(t=>t.id===target);
-      const value=await formDialog('Give '+entry.name+(to?' → '+(to.name||to.id):''),fields,{submitLabel:'Give',message:type==='weapon-ranged'?'A mounted magazine goes with the weapon.':''});if(!value)return;
-      target=target||value.target;if(max>1)quantity=Number(value.quantity);
+    const to=recipientsFor(token).find(t=>t.id===target);if(!to)throw new Error('Choose a character.');
+    let quantity=1;
+    if(max>1) {
+      const value=await formDialog('Give '+entry.name+' → '+(to.name||to.id),[{name:'quantity',label:'Quantity (1–'+max+')',type:'number',min:1,max,value:1,required:true}],{submitLabel:'Give'});if(!value)return;
+      quantity=Number(value.quantity);
     }
-    if(!list.some(t=>t.id===target))throw new Error('Choose a character.');
-    const result=await host.transferEntry(tokenId,target,type,id,quantity);lastRecipient=target;status(result.summary,'success');
+    const result=await host.transferEntry(tokenId,target,type,id,quantity);status(result.summary,'success');
   }
   // Pointer-based drag from the grip handle: works with mouse, pen and touch (the handle opts out of scrolling).
   let dragging=false;
@@ -212,8 +206,6 @@ export function installCharacterTools(host) {
       }
       const result=await host.useItem(tokenId,id,target.id,item.subtype==='repairkit'?value.gear||'':value.part||'',attribute);
       status(result.summary,result.success?'success':'error');return;
-    } else if(action==='transfer-entry') {
-      await giveFlow(tokenId,node.dataset.entryType,id);return;
     } else if(action==='reload-weapon') {
       const index=Number(node.dataset.index),ammoId=readSelect(panel,'data-reload-kind',index);await mutate(tokenId,t=>reloadMagazine(t.odyssey,index,ammoId),true);
     } else if(action==='delete-item') {

@@ -13,13 +13,11 @@ const paths={
  attack:'m4 3 16 17m0-17L4 20 M3 15l6 6m6-18 6 6',
  heal:'M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z',
  book:'M3 4h7l2 2 2-2h7v15h-7l-2 2-2-2H3Z M12 6v15',
- give:'M3 12h12m-5-5 5 5-5 5 M20 4v16',
  play:'m8 4 12 8-12 8Z',box:'m3 7 9-4 9 4v13H3Z M3 7l9 4 9-4 M12 11v9',
  window:'M3 3h18v18H3Z M3 8h18 M8 8v13',copy:'M8 8h13v13H8Z M16 8V3H3v13h5'
 };
 function iconFor(text) {
  if(/description/i.test(text))return 'info';
- if(/^give|transfer/i.test(text))return 'give';
  if(/cancel|clear|remove|delete|unequip|detach|close/i.test(text))return 'close';
  if(/edit|rename|set rounds|set magazine/i.test(text))return 'edit';
  if(/duplicate/i.test(text))return 'copy';

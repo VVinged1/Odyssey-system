@@ -4891,12 +4891,21 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
   if (!(item.blastRadius > 0)) throw new Error("This grenade has no blast radius. Set it in the item editor.");
   const measure = await sceneMeasure(), origin = await tokenCenter(source), distance = await measure(origin, aim);
   if (distance == null) throw new Error("Set scene ruler units to metres or feet to measure the throw.");
+  // A wall between the thrower and the spot makes the throw impossible (the GM may overrule); nothing is rolled or spent first.
+  const sceneAll = await OBR.scene.items.getItems(), walls = wallSegments(sceneAll);
+  let throughWall = false;
+  if (lineBlocked(origin, aim, walls)) {
+    if (playerRole !== "GM") throw new Error("A wall blocks the throw: a grenade cannot be thrown through a wall.");
+    const proceed = await formDialog("Wall in the way", [], { message: "A wall blocks the throw between the thrower and the target spot. Throw anyway?", submitLabel: "Throw anyway" });
+    if (!proceed) return null;
+    throughWall = true;
+  }
   const check = resolveThrowCheck({ odyssey, item, attribute, distance, attributes: ATTRIBUTES, rollCharacter: rollCharacterCheck, rollThrow: rollThrowCheck });
   const resolution = throwResolution(check);
   const [dpi, scale] = await Promise.all([OBR.scene.grid.getDpi(), OBR.scene.grid.getScale()]), pxPerMeter = dpi / distanceMeters(1, scale);
   const offset = scatterOffset(Math.random(), Math.random());
   const points = { aimed: aim, thrower: origin, scatter: { x: aim.x + offset.dx * pxPerMeter, y: aim.y + offset.dy * pxPerMeter } };
-  const sceneAll = await OBR.scene.items.getItems(), tokens = sceneAll.filter(isCharacterToken), walls = wallSegments(sceneAll);
+  const tokens = sceneAll.filter(isCharacterToken);
   const centers = new Map(await Promise.all(tokens.map(async (token) => [token.id, await tokenCenter(token)])));
   const options = {};
   for (const key of new Set([resolution.landing, "aimed", "thrower"])) {
@@ -4905,7 +4914,7 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
     options[key] = { center: points[key], entries: hits.map(({ token, meters }) => ({ id: token.id, name: token.visible === false && playerRole !== "GM" ? "Hidden character" : getCharacterName(token), meters: Math.round(meters * 10) / 10, factor: blastFactor(meters, item.blastRadius), covered: lineBlocked(points[key], centers.get(token.id), walls) })) };
   }
   return { sourceId, itemId, itemName: item.name, radius: item.blastRadius, distance: Math.round(distance * 10) / 10, proposed: resolution.landing, crit: resolution.crit,
-    rolled: check.mode !== "none", success: check.success, rolls: checkStagesText(check), stages: structuredClone(check.stages), scatterMeters: Math.round(offset.meters * 10) / 10, options };
+    rolled: check.mode !== "none", success: check.success, rolls: checkStagesText(check), stages: structuredClone(check.stages), scatterMeters: Math.round(offset.meters * 10) / 10, throughWall, options };
 }
 
 // Torso damage (special/equipment aware, like a normal hit) and the item's effect.
@@ -4965,6 +4974,7 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits, wall
     ...(stages.length ? stages : [["Check", "none (no use skill): lands on target"]]),
     ["Rolled result", where[prep.proposed] + (prep.crit === "success" ? " · critical success: damage x2" : prep.crit === "failure" ? " · critical failure" : "")],
     ...(overridden ? [["GM override", where[key]]] : []),
+    ...(prep.throughWall ? [["Wall", "GM threw through a wall"]] : []),
   ]);
   const blastRows = [["Blast radius", `${item.blastRadius} m (100% to ${Math.round(item.blastRadius / 3 * 10) / 10} m, 50% to ${Math.round(item.blastRadius * 2 / 3 * 10) / 10} m, 25% to ${item.blastRadius} m)`],
     ["Damage / penetration", item.blastDamage > 0 ? `${item.blastDamage} / ${item.blastPenetration}` : "none"]];

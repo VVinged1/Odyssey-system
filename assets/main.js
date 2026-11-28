@@ -6027,16 +6027,13 @@ function buildAttackSummary({ part, outcome, damage, attackRoll, attackTotal, de
 
 // grenade.js
 var NEAR_METERS = 5;
-var MID_METERS = 15;
 var SCATTER_METERS = [1, 3];
 var BLAST_ZONES = [[1 / 3, 1], [2 / 3, 0.5], [1, 0.25]];
 var percent = (rand) => Math.floor(rand() * 100) + 1;
 function throwDifficulty(distance, rand = Math.random) {
   if (distance <= NEAR_METERS) return { value: 0, label: `\u2264${NEAR_METERS} m: difficulty 0` };
-  const roll = percent(rand);
-  if (distance <= MID_METERS) return { value: roll, label: `${NEAR_METERS}\u2013${MID_METERS} m: d100` };
-  const extra = Math.floor(distance - MID_METERS);
-  return { value: roll + extra, label: `>${MID_METERS} m: d100 +${extra}` };
+  const extra = Math.floor(distance - NEAR_METERS);
+  return { value: percent(rand) + extra, label: `>${NEAR_METERS} m: d100 +${extra}` };
 }
 function rollThrowCheck(skillLevel, distance, rand = Math.random) {
   const rollPrimary = percent(rand), level = Number(skillLevel) || 0, totalPrimary = rollPrimary + level * 10;
@@ -8051,6 +8048,11 @@ function installCharacterTools(host) {
         return;
       }
       const prep = await host.prepareThrow(tokenId, id, point, attribute);
+      if (!prep) {
+        await host.clearBlast();
+        status("Throw cancelled; no grenade spent.", "info");
+        return;
+      }
       const decision = await grenadeDialog(prep, getRole() === "GM", host);
       if (!decision) {
         status("Throw cancelled; no grenade spent.", "info");
@@ -11538,12 +11540,20 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
   if (!(item.blastRadius > 0)) throw new Error("This grenade has no blast radius. Set it in the item editor.");
   const measure = await sceneMeasure(), origin = await tokenCenter(source), distance = await measure(origin, aim);
   if (distance == null) throw new Error("Set scene ruler units to metres or feet to measure the throw.");
+  const sceneAll = await lib_default.scene.items.getItems(), walls = wallSegments(sceneAll);
+  let throughWall = false;
+  if (lineBlocked(origin, aim, walls)) {
+    if (playerRole !== "GM") throw new Error("A wall blocks the throw: a grenade cannot be thrown through a wall.");
+    const proceed = await formDialog("Wall in the way", [], { message: "A wall blocks the throw between the thrower and the target spot. Throw anyway?", submitLabel: "Throw anyway" });
+    if (!proceed) return null;
+    throughWall = true;
+  }
   const check = resolveThrowCheck({ odyssey, item, attribute, distance, attributes: ATTRIBUTES, rollCharacter: rollCharacterCheck, rollThrow: rollThrowCheck });
   const resolution = throwResolution(check);
   const [dpi, scale] = await Promise.all([lib_default.scene.grid.getDpi(), lib_default.scene.grid.getScale()]), pxPerMeter = dpi / distanceMeters(1, scale);
   const offset = scatterOffset(Math.random(), Math.random());
   const points = { aimed: aim, thrower: origin, scatter: { x: aim.x + offset.dx * pxPerMeter, y: aim.y + offset.dy * pxPerMeter } };
-  const sceneAll = await lib_default.scene.items.getItems(), tokens = sceneAll.filter(isCharacterToken), walls = wallSegments(sceneAll);
+  const tokens = sceneAll.filter(isCharacterToken);
   const centers = new Map(await Promise.all(tokens.map(async (token) => [token.id, await tokenCenter(token)])));
   const options = {};
   for (const key of /* @__PURE__ */ new Set([resolution.landing, "aimed", "thrower"])) {
@@ -11563,6 +11573,7 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
     rolls: checkStagesText(check),
     stages: structuredClone(check.stages),
     scatterMeters: Math.round(offset.meters * 10) / 10,
+    throughWall,
     options
   };
 }
@@ -11637,7 +11648,8 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits, wall
     ["Distance to aim", `${prep.distance} m`],
     ...stages.length ? stages : [["Check", "none (no use skill): lands on target"]],
     ["Rolled result", where[prep.proposed] + (prep.crit === "success" ? " \xB7 critical success: damage x2" : prep.crit === "failure" ? " \xB7 critical failure" : "")],
-    ...overridden ? [["GM override", where[key]]] : []
+    ...overridden ? [["GM override", where[key]]] : [],
+    ...prep.throughWall ? [["Wall", "GM threw through a wall"]] : []
   ]);
   const blastRows = [
     ["Blast radius", `${item.blastRadius} m (100% to ${Math.round(item.blastRadius / 3 * 10) / 10} m, 50% to ${Math.round(item.blastRadius * 2 / 3 * 10) / 10} m, 25% to ${item.blastRadius} m)`],

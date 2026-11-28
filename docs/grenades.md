@@ -12,17 +12,17 @@ So a frag grenade is "damage", a flashbang is "Endurance/Reaction/Perception pen
 
 ## Throw
 1. The map click picks the aim point; distance from the thrower is measured with the scene grid (needs metres/feet ruler units).
-2. Accuracy roll **d100 + skill×10** against a difficulty set by the distance:
+2. **A wall in the way.** If a blocking wall lies on the straight line between the thrower and the chosen spot, the throw is impossible: players get "A wall blocks the throw", nothing is rolled or spent. The GM is asked "Throw anyway?" (and the log notes "GM threw through a wall"). Open doors and windows do not block; windows let a grenade through.
+3. Accuracy roll **d100 + skill×10** against a difficulty set by the distance:
    | Distance | Difficulty |
    | --- | --- |
    | up to 5 m | none (0): only a critical failure can go wrong |
-   | over 5 up to 15 m | d100 |
-   | over 15 m | d100 + 1 for every full metre past 15 (19 m → +4) |
+   | over 5 m | d100 + 1 for every full metre past 5 (9.9 m → +4, 20 m → +15) |
    Ties fail. Criticals are the usual ones: roll ≥95 critical success (lands exactly and **damage ×2**; effect values are not doubled), roll ≤5 critical failure (drops at the thrower's feet). A plain failure **scatters** the grenade 1–3 m in a random direction.
-3. **Walls.** If the straight line from the blast centre to a character's centre crosses a blocking wall, they are not hit (the blast does not bend around corners). Two kinds of walls are read: Owlbear's own `WALL` items (blocking on), and **Smoke & Spectre** vision lines (CURVE items with the metadata flag `com.battle-system.smoke/isVisionLine`): they block unless `.../blocking` is false (an open door); closed doors block; **windows (`.../isWindow`) let a blast through** (`SMOKE_WINDOWS_BLOCK` in `grenade.js` flips this). Closed curves count their last edge too. One-sided walls block from both sides (the side they face is not exposed). The wall between the thrower and the landing spot is not checked.
-4. A preview shows the blast circle on the map and everyone inside the radius (centre-to-centre distance and damage share; ticked = hit, shielded ones are unticked and marked; hidden characters included, players see "Hidden character"). Nothing is spent until **Detonate**; Cancel spends nothing.
-5. The GM can override the detonation point (aimed spot / scattered landing / thrower's feet / dud) and tick or untick each target (e.g. a token at the very edge of a wall). Players see the list but cannot change it. There is no avoidance: everyone hit takes their ring's share.
-6. One grenade is spent and everyone hit is written in a single update.
+4. **Walls shield targets.** If the straight line from the blast centre to a character's centre crosses a blocking wall, they are not hit (the blast does not bend around corners). Two kinds of walls are read: Owlbear's own `WALL` items (blocking on), and **Smoke & Spectre** vision lines (CURVE items with the metadata flag `com.battle-system.smoke/isVisionLine`): they block unless `.../blocking` is false (an open door); closed doors block; **windows (`.../isWindow`) let a blast through** (`SMOKE_WINDOWS_BLOCK` in `grenade.js` flips this). Closed curves count their last edge too. One-sided walls block from both sides (the side they face is not exposed).
+5. A preview shows the blast circle on the map and everyone inside the radius (centre-to-centre distance and damage share; ticked = hit, shielded ones are unticked and marked; hidden characters included, players see "Hidden character"). Nothing is spent until **Detonate**; Cancel spends nothing.
+6. The GM can override the detonation point (aimed spot / scattered landing / thrower's feet / dud) and tick or untick each target (e.g. a token at the very edge of a wall). Players see the list but cannot change it. There is no avoidance: everyone hit takes their ring's share.
+7. One grenade is spent and everyone hit is written in a single update.
 
 ## Damage
 Automatic hit on the **Torso**. Damage and effect fall off from the centre in three equal rings of the radius: **100%** in the inner third, **50%** in the middle third, **25%** in the outer third (boundaries count as the inner ring). The scaled damage (rounded down) is the margin over armor (armor reduced by penetration), using the same thresholds as weapon damage: >0 minor, ≥6 serious, ≥31 critical (1 Crit per started 30). Special protection and worn equipment absorb as for a normal hit. Effect values are scaled the same way, rounding toward zero (a small penalty can vanish at the edge).

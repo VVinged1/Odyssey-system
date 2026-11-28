@@ -11,20 +11,20 @@ let n=0;const test=(name,fn)=>{fn();n++;console.log('PASS',name);};
 const seq=values=>{const queue=[...values];return ()=>{if(!queue.length)throw Error('Unexpected random draw.');return queue.shift();};};
 const stage=outcome=>({kind:'skill',result:{outcome}});
 const check=(success,...outcomes)=>({mode:'skill',success,stages:outcomes.map(stage)});
-test('Difficulty bands: none up to 5 m, d100 up to 15 m, then d100 +1 per full metre over 15',()=>{
+test('Difficulty: none up to 5 m, above that d100 +1 for every full metre past 5',()=>{
   assert.deepEqual(throwDifficulty(1,seq([])),{value:0,label:'≤5 m: difficulty 0'});assert.equal(throwDifficulty(5,seq([])).value,0);// no draw in the near band
-  assert.equal(throwDifficulty(5.1,seq([.495])).value,50);assert.equal(throwDifficulty(15,seq([.495])).value,50);
-  assert.equal(throwDifficulty(15.4,seq([.495])).value,50);// no full metre past 15 yet
-  assert.equal(throwDifficulty(16,seq([.495])).value,51);assert.equal(throwDifficulty(20,seq([.005])).value,6);assert.equal(throwDifficulty(45.9,seq([.995])).value,130);
+  assert.equal(throwDifficulty(5.1,seq([.495])).value,50);assert.equal(throwDifficulty(5.9,seq([.495])).value,50);// no full metre past 5 yet
+  assert.equal(throwDifficulty(6,seq([.495])).value,51);assert.equal(throwDifficulty(9.9,seq([.495])).value,54);assert.equal(throwDifficulty(20,seq([.005])).value,16);assert.equal(throwDifficulty(45.9,seq([.995])).value,140);
+  assert.equal(throwDifficulty(10,seq([.495])).label,'>5 m: d100 +5');
 });
 test('Throw check: d100 + skill×10 against the difficulty; criticals are the usual 95+/5- rolls',()=>{
   let r=rollThrowCheck(0,3,seq([.495]));assert.equal(r.outcome,'success');assert.equal(r.totalSecondary,0);
-  r=rollThrowCheck(3,10,seq([.195,.495]));assert.equal([r.totalPrimary,r.totalSecondary,r.outcome].join('|'),'50|50|failure');// a tie fails
-  r=rollThrowCheck(3,10,seq([.205,.495]));assert.equal(r.outcome,'success');// 51 > 50
+  r=rollThrowCheck(3,10,seq([.195,.445]));assert.equal([r.totalPrimary,r.totalSecondary,r.outcome].join('|'),'50|50|failure');// 20+30 vs 45+5: a tie fails
+  r=rollThrowCheck(3,10,seq([.205,.445]));assert.equal(r.outcome,'success');// 51 > 50
   r=rollThrowCheck(0,40,seq([.945,.995]));assert.equal(r.outcome,'critical-success');// roll 95 beats any difficulty
   r=rollThrowCheck(10,3,seq([.045]));assert.equal(r.outcome,'critical-failure');// roll 5 fails even with no difficulty and a maxed skill
   assert.equal(rollThrowCheck(0,3,seq([.935])).outcome,'success');assert.equal(rollThrowCheck(0,3,seq([.055])).outcome,'success');// 94 and 6 are not critical
-  assert.match(rollThrowCheck(0,20,seq([.5,.5])).note,/d100 \+5/);
+  assert.match(rollThrowCheck(0,20,seq([.5,.5])).note,/d100 \+15/);
 });
 test('Throw check pipeline: no skill = no roll; unknown skill = characteristic first, then level 0',()=>{
   const odyssey={skills:{Throwing:2},skillLabels:{Throwing:'Throwing'},grantedSkills:{},attributes:{Reaction:10}},attributes=['Reaction','Agility'];let rolled=[];

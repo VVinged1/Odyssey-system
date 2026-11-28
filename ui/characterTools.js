@@ -244,7 +244,7 @@ export function installCharacterTools(host) {
         const choice=await formDialog('Throw '+item.name+' · choose characteristic',[{name:'attribute',label:'Characteristic',value:'',required:true,options:[['','Choose a characteristic'],...ATTRIBUTES.map(key=>[key,key+' ('+(useOdyssey.attributes[key]||0)+')'])]}],{submitLabel:'Pick target spot',message:'Unknown skill: '+requirement.skill+'. First pass a characteristic check, then d100 vs d100.'});if(!choice)return;attribute=choice.attribute;
       }
       const point=await host.pickPoint(tokenId,item.blastRadius);if(!point){await host.clearBlast();status('Throw cancelled; no grenade spent.','info');return;}
-      const prep=await host.prepareThrow(tokenId,id,point,attribute);
+      const prep=await host.prepareThrow(tokenId,id,point,attribute);if(!prep){await host.clearBlast();status('Throw cancelled; no grenade spent.','info');return;}
       const decision=await grenadeDialog(prep,getRole()==='GM',host);if(!decision){status('Throw cancelled; no grenade spent.','info');return;}
       const result=await host.commitThrow(prep,decision);status(result.summary,'success');return;
     } else if(action==='reload-weapon') {

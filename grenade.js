@@ -2,19 +2,16 @@ import {calculateDamage} from './odyssey_rules.js';
 import {normalizeBonuses} from './characterRules.js';
 import {itemUseRequirement} from './itemUse.js';
 // Grenade rules. Pure helpers: map access, persistence and the real roll functions stay in main.js.
-export const NEAR_METERS = 5;   // up to here the throw has no difficulty (rolled along the ground)
-export const MID_METERS = 15;   // up to here the difficulty is a d100; beyond it +1 per metre over this
+export const NEAR_METERS = 5;   // up to here the throw has no difficulty (rolled along the ground); beyond it d100 +1 per full metre past this
 export const SCATTER_METERS = [1, 3]; // a missed throw lands this far from the aim point
 export const BLAST_ZONES = [[1 / 3, 1], [2 / 3, 0.5], [1, 0.25]]; // share of the radius → damage/effect multiplier
 
 const percent = rand => Math.floor(rand() * 100) + 1;
-// Throw difficulty by distance: ≤5 m none, ≤15 m d100, beyond that d100 +1 for every full metre past 15.
+// Throw difficulty by distance: up to 5 m none; beyond that d100 +1 for every full metre past 5 (9.9 m → +4).
 export function throwDifficulty(distance, rand = Math.random) {
   if (distance <= NEAR_METERS) return {value: 0, label: `≤${NEAR_METERS} m: difficulty 0`};
-  const roll = percent(rand);
-  if (distance <= MID_METERS) return {value: roll, label: `${NEAR_METERS}–${MID_METERS} m: d100`};
-  const extra = Math.floor(distance - MID_METERS);
-  return {value: roll + extra, label: `>${MID_METERS} m: d100 +${extra}`};
+  const extra = Math.floor(distance - NEAR_METERS);
+  return {value: percent(rand) + extra, label: `>${NEAR_METERS} m: d100 +${extra}`};
 }
 // Accuracy roll: d100 + skill×10 against the difficulty. Criticals work as for any skill check (roll ≥95 / ≤5).
 export function rollThrowCheck(skillLevel, distance, rand = Math.random) {

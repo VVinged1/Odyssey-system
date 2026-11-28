@@ -10,7 +10,7 @@ Each character has a movement budget per turn: **10 m + 1 m for every point of A
 - The first position seen in a session is only remembered; nothing is counted until the token is moved.
 
 ## Sheet and map
-- **Movement** section: bar, `spent / budget`, remaining metres, **Undo last move** (owner or GM; last 20 moves are kept).
+- **Move** chip next to Body CD and the owner (bar, `spent / budget`, an i button with the rules) plus a row with, `spent / budget`, remaining metres, **Undo last move** (owner or GM; last 20 moves are kept).
 - Selecting a character shows a dashed ring of the remaining distance and a `spent / budget m` label. Players see only their own characters; the GM sees all. These are local, per-client overlays.
 
 ## GM tools

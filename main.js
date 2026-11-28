@@ -2,6 +2,7 @@ import {playerBodyPartsView} from './ui/playerBodyParts.js';
 import {implantAttacks,resolveAbilitySkill,activateImplantAbility} from './implantAbilities.js';
 import {applyCheckedItemUse,itemUseSummary} from './itemUse.js';
 import {scanSceneWalls} from './wallScan.js';
+import { descriptionButton } from "./ui/descriptions.js";
 import {movementBudget,recordMove,undoMove,resetMovement,setSpent,remainingMovement,crossedLimit,round1,MOVE_JITTER_PX} from './movement.js';
 import {applyEmp} from './emp.js';
 import {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,resolveThrowCheck,rollThrowCheck,wallSegments,wallStats,lineBlocked} from './grenade.js';
@@ -2349,15 +2350,16 @@ function legacyRenderSelectedToken() {
             `
             : ""
         }
+        ${renderMovementChip(token)}
         <div class="stat-chip">
           <span class="chip-label">Owner</span>
           <span class="chip-value">${escapeHtml(odyssey.owner.playerName || odyssey.owner.playerId || "Unassigned")}</span>
         </div>
       </div>
+      ${renderMovementTools(token)}
 
       ${renderOwnerFields({ odyssey }, odysseyOwnerDisabled)}
       ${renderCharacteristicsBlock({ odyssey }, odysseyOwnerDisabled)}
-      ${renderMovementBlock(token)}
       ${renderSkillsBlock({ odyssey }, odysseyOwnerDisabled)}
       ${renderCombatBlock(token, { odyssey }, tokenLocked)}
       ${renderDiceBlock(token, { odyssey }, tokenLocked)}
@@ -3421,11 +3423,13 @@ function renderSelectedToken() {
             `
             : ""
         }
+        ${renderMovementChip(token)}
         <div class="stat-chip">
           <span class="chip-label">Assigned Player</span>
           <span class="chip-value">${escapeHtml(odyssey.owner.playerName || odyssey.owner.playerId || "Unassigned")}</span>
         </div>
       </div>
+      ${renderMovementTools(token)}
 
       ${
         isEditable()
@@ -3437,7 +3441,6 @@ function renderSelectedToken() {
       ${characterTools?characterTools.renderVehicle(token):''}
       ${canUseToken(token) ? effectChips(odyssey,isEditable()) : ""}
       ${canUseToken(token) ? renderCharacteristicsBlock({ odyssey }) : ""}
-      ${renderMovementBlock(token)}
       ${canUseToken(token) ? renderEnglishSkillsBlock({ odyssey }, gmOnlyDisabled) : ""}
       ${canUseToken(token) && characterTools ? renderCollapsibleSection("Items", characterTools.renderInventory(data), false) : ""}
 
@@ -5323,19 +5326,30 @@ async function gmChangeMovement(tokenId, change) {
 }
 const restoreMovement = (tokenId) => gmChangeMovement(tokenId, resetMovement);
 const setMovementSpent = (tokenId, value) => gmChangeMovement(tokenId, (m) => setSpent(m, value));
-function renderMovementBlock(token) {
-  if (!canUseToken(token) || getTrackerData(token).odyssey.vehicle?.enabled) return "";
-  const data = getTrackerData(token), movement = data.odyssey.movement, budget = round1(movementBudget(getOdysseyData(token))), left = remainingMovement(budget, movement), over = left < 0;
-  const pct = budget > 0 ? Math.min(100, Math.round((movement.spent / budget) * 100)) : 100, gm = playerRole === "GM";
-  return renderCollapsibleSection("Movement", `
-    <div class="od-move" data-movement>
-      <div class="od-move-bar${over ? " over" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${budget}" aria-valuenow="${movement.spent}"><span style="width:${pct}%"></span></div>
-      <div class="cp-row"><b data-movement-text>${movement.spent} / ${budget} m</b><span class="cp-muted">${over ? `over by ${round1(-left)} m` : `${left} m left`}</span>
-        ${movement.moves.length ? '<button type="button" data-od-action="move-undo">Undo last move</button>' : ""}
-        ${gm ? '<button type="button" data-od-action="move-restore">Restore movement</button>' : ""}</div>
-      ${gm ? `<div class="cp-row"><label class="cp-muted od-move-spent">Spent (GM) <input type="number" min="0" max="9999" step="0.5" value="${movement.spent}" data-move-spent aria-label="Movement spent"></label><label class="cp-muted"><input type="checkbox" data-move-free ${gmFreeMove ? "checked" : ""}> My moves are free (not counted, not blocked)</label></div>` : ""}
-      <p class="cp-muted">10 m plus 1 m for every point of Agility above 10 (${data.odyssey.movement.last ? "tracked from where the token was last dropped" : "tracking starts at the next move"}). Walls stop a move; going over only warns.</p>
-    </div>`, true, "movement");
+const MOVEMENT_HELP = "Movement per turn: 10 m plus 1 m for every point of Agility above 10 (plus movement bonuses). Tracked from where the token was last dropped. Walls stop a move; going over the limit only warns. Undo returns the last step; the GM can restore movement, set the spent value, or make their own moves free.";
+const movementShown = (token) => canUseToken(token) && !getTrackerData(token).odyssey.vehicle?.enabled;
+// Compact chip for the summary strip (next to Body CD / owner).
+function renderMovementChip(token) {
+  if (!movementShown(token)) return "";
+  const movement = getTrackerData(token).odyssey.movement, budget = round1(movementBudget(getOdysseyData(token))), left = remainingMovement(budget, movement), over = left < 0;
+  const pct = budget > 0 ? Math.min(100, Math.round((movement.spent / budget) * 100)) : 100;
+  return `<div class="stat-chip od-move-chip${over ? " over" : ""}" data-movement title="${over ? `over by ${round1(-left)} m` : `${left} m left`}">
+    <span class="chip-label">Move</span><span class="chip-value" data-movement-text>${movement.spent} / ${budget} m</span>
+    <span class="od-move-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${budget}" aria-valuenow="${movement.spent}"><span style="width:${pct}%"></span></span>
+    ${descriptionButton("Movement", MOVEMENT_HELP)}
+  </div>`;
+}
+// Undo (owner/GM) and the GM's correction tools, one compact row under the strip.
+function renderMovementTools(token) {
+  if (!movementShown(token)) return "";
+  const movement = getTrackerData(token).odyssey.movement, gm = playerRole === "GM";
+  if (!gm && !movement.moves.length) return "";
+  return `<div class="cp-row od-move-tools">
+    ${movement.moves.length ? '<button type="button" data-od-action="move-undo">Undo last move</button>' : ""}
+    ${gm ? `<button type="button" data-od-action="move-restore">Restore movement</button>
+      <label class="cp-muted od-move-spent">Spent <input type="number" min="0" max="9999" step="0.5" value="${movement.spent}" data-move-spent aria-label="Movement spent"></label>
+      <label class="cp-muted"><input type="checkbox" data-move-free ${gmFreeMove ? "checked" : ""}> My moves are free</label>` : ""}
+  </div>`;
 }
 // Remaining range ring and a label for the selected characters (the viewer's own; the GM sees all). Local to each client.
 let movementOverlayWanted = false, movementOverlayRunner = null;

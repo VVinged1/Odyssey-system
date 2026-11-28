@@ -22,7 +22,7 @@ try{
  // The GM's own free-move toggle: not counted.
  await page.evaluate(()=>{document.querySelectorAll('details').forEach(d=>d.open=true);});
  await page.locator('[data-move-free]').check();
- await place('hero',200,100);await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.movement?.last.x===200);
+ await page.waitForTimeout(600);await place('hero',200,100);await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.movement?.last?.x===200);
  assert.equal((await mv('hero')).spent,0);
  await page.locator('[data-move-free]').uncheck();
  // Counted move: 200 -> 500 px = 3 m.

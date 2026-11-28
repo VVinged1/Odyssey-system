@@ -803,6 +803,39 @@ function scanSceneWalls(items, segmentsOf = () => [], statsOf = () => null) {
   return { text: lines.join("\n"), walls: walls.length, blocking: blocking.length, smoke: stats?.smoke ?? 0, segments, extensionKeys: [...keys.keys()] };
 }
 
+// ui/descriptions.js
+var escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+var descriptionButton = (title, text2) => '<button type="button" class="cp-info" data-description-title="' + escape(title) + '" data-description-text="' + escape(text2 || "No description yet.") + '" aria-label="Description: ' + escape(title) + '" title="Show description">i</button>';
+function installDescriptions() {
+  document.addEventListener("click", (event) => {
+    const node = event.target.closest?.("[data-description-title]");
+    if (!node) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const dialog = document.createElement("dialog");
+    dialog.className = "od-dialog od-description-dialog";
+    const title = document.createElement("h2"), body = document.createElement("p"), close = document.createElement("button");
+    title.textContent = node.dataset.descriptionTitle;
+    body.textContent = node.dataset.descriptionText || "No description yet.";
+    close.textContent = "Close";
+    close.type = "button";
+    close.setAttribute("aria-label", "Close description");
+    close.dataset.descriptionClose = "";
+    const finish = () => {
+      dialog.close();
+      dialog.remove();
+    };
+    close.onclick = finish;
+    dialog.addEventListener("cancel", (event2) => {
+      event2.preventDefault();
+      finish();
+    });
+    dialog.append(title, body, close);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
 // movement.js
 var BASE_MOVEMENT = 10;
 var MOVE_JITTER_PX = 1;
@@ -6900,39 +6933,6 @@ function reconcileCloudEffects(effects, desired) {
 }
 var blindFromClouds = (desired) => desired.length > 0 && !desired[0].thermal;
 
-// ui/descriptions.js
-var escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-var descriptionButton = (title, text2) => '<button type="button" class="cp-info" data-description-title="' + escape(title) + '" data-description-text="' + escape(text2 || "No description yet.") + '" aria-label="Description: ' + escape(title) + '" title="Show description">i</button>';
-function installDescriptions() {
-  document.addEventListener("click", (event) => {
-    const node = event.target.closest?.("[data-description-title]");
-    if (!node) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const dialog = document.createElement("dialog");
-    dialog.className = "od-dialog od-description-dialog";
-    const title = document.createElement("h2"), body = document.createElement("p"), close = document.createElement("button");
-    title.textContent = node.dataset.descriptionTitle;
-    body.textContent = node.dataset.descriptionText || "No description yet.";
-    close.textContent = "Close";
-    close.type = "button";
-    close.setAttribute("aria-label", "Close description");
-    close.dataset.descriptionClose = "";
-    const finish = () => {
-      dialog.close();
-      dialog.remove();
-    };
-    close.onclick = finish;
-    dialog.addEventListener("cancel", (event2) => {
-      event2.preventDefault();
-      finish();
-    });
-    dialog.append(title, body, close);
-    document.body.append(dialog);
-    dialog.showModal();
-  });
-}
-
 // ui/characterView.js
 var esc2 = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 var bonusText = (b) => [...b?.accuracy ? [["Accuracy", b.accuracy]] : [], ...b?.movement ? [["Movement", b.movement + " m"]] : [], ...Object.entries(b?.attributes || {}), ...Object.entries(b?.skills || {}), ...RANGE_BANDS.filter(([key]) => b?.rangeReduction?.[key]).map(([key, label]) => [label.split(" \xB7 ")[0] + " relief", b.rangeReduction[key]])].map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(" \xB7 ");
@@ -10738,11 +10738,13 @@ function renderSelectedToken() {
                 <span class="chip-value">${totals.current}/${totals.max}</span>
               </div>
             ` : ""}
+        ${renderMovementChip(token)}
         <div class="stat-chip">
           <span class="chip-label">Assigned Player</span>
           <span class="chip-value">${escapeHtml(odyssey.owner.playerName || odyssey.owner.playerId || "Unassigned")}</span>
         </div>
       </div>
+      ${renderMovementTools(token)}
 
       ${isEditable() ? `
             ${renderOwnerFields({ odyssey }, gmOnlyDisabled)}
@@ -10750,7 +10752,6 @@ function renderSelectedToken() {
       ${characterTools ? characterTools.renderVehicle(token) : ""}
       ${canUseToken(token) ? effectChips(odyssey, isEditable()) : ""}
       ${canUseToken(token) ? renderCharacteristicsBlock({ odyssey }) : ""}
-      ${renderMovementBlock(token)}
       ${canUseToken(token) ? renderEnglishSkillsBlock({ odyssey }, gmOnlyDisabled) : ""}
       ${canUseToken(token) && characterTools ? renderCollapsibleSection("Items", characterTools.renderInventory(data), false) : ""}
 
@@ -12541,19 +12542,28 @@ async function gmChangeMovement(tokenId, change) {
 }
 var restoreMovement = (tokenId) => gmChangeMovement(tokenId, resetMovement);
 var setMovementSpent = (tokenId, value) => gmChangeMovement(tokenId, (m) => setSpent(m, value));
-function renderMovementBlock(token) {
-  if (!canUseToken(token) || getTrackerData(token).odyssey.vehicle?.enabled) return "";
-  const data = getTrackerData(token), movement = data.odyssey.movement, budget = round1(movementBudget(getOdysseyData2(token))), left = remainingMovement(budget, movement), over = left < 0;
-  const pct = budget > 0 ? Math.min(100, Math.round(movement.spent / budget * 100)) : 100, gm = playerRole === "GM";
-  return renderCollapsibleSection("Movement", `
-    <div class="od-move" data-movement>
-      <div class="od-move-bar${over ? " over" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${budget}" aria-valuenow="${movement.spent}"><span style="width:${pct}%"></span></div>
-      <div class="cp-row"><b data-movement-text>${movement.spent} / ${budget} m</b><span class="cp-muted">${over ? `over by ${round1(-left)} m` : `${left} m left`}</span>
-        ${movement.moves.length ? '<button type="button" data-od-action="move-undo">Undo last move</button>' : ""}
-        ${gm ? '<button type="button" data-od-action="move-restore">Restore movement</button>' : ""}</div>
-      ${gm ? `<div class="cp-row"><label class="cp-muted od-move-spent">Spent (GM) <input type="number" min="0" max="9999" step="0.5" value="${movement.spent}" data-move-spent aria-label="Movement spent"></label><label class="cp-muted"><input type="checkbox" data-move-free ${gmFreeMove ? "checked" : ""}> My moves are free (not counted, not blocked)</label></div>` : ""}
-      <p class="cp-muted">10 m plus 1 m for every point of Agility above 10 (${data.odyssey.movement.last ? "tracked from where the token was last dropped" : "tracking starts at the next move"}). Walls stop a move; going over only warns.</p>
-    </div>`, true, "movement");
+var MOVEMENT_HELP = "Movement per turn: 10 m plus 1 m for every point of Agility above 10 (plus movement bonuses). Tracked from where the token was last dropped. Walls stop a move; going over the limit only warns. Undo returns the last step; the GM can restore movement, set the spent value, or make their own moves free.";
+var movementShown = (token) => canUseToken(token) && !getTrackerData(token).odyssey.vehicle?.enabled;
+function renderMovementChip(token) {
+  if (!movementShown(token)) return "";
+  const movement = getTrackerData(token).odyssey.movement, budget = round1(movementBudget(getOdysseyData2(token))), left = remainingMovement(budget, movement), over = left < 0;
+  const pct = budget > 0 ? Math.min(100, Math.round(movement.spent / budget * 100)) : 100;
+  return `<div class="stat-chip od-move-chip${over ? " over" : ""}" data-movement title="${over ? `over by ${round1(-left)} m` : `${left} m left`}">
+    <span class="chip-label">Move</span><span class="chip-value" data-movement-text>${movement.spent} / ${budget} m</span>
+    <span class="od-move-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${budget}" aria-valuenow="${movement.spent}"><span style="width:${pct}%"></span></span>
+    ${descriptionButton("Movement", MOVEMENT_HELP)}
+  </div>`;
+}
+function renderMovementTools(token) {
+  if (!movementShown(token)) return "";
+  const movement = getTrackerData(token).odyssey.movement, gm = playerRole === "GM";
+  if (!gm && !movement.moves.length) return "";
+  return `<div class="cp-row od-move-tools">
+    ${movement.moves.length ? '<button type="button" data-od-action="move-undo">Undo last move</button>' : ""}
+    ${gm ? `<button type="button" data-od-action="move-restore">Restore movement</button>
+      <label class="cp-muted od-move-spent">Spent <input type="number" min="0" max="9999" step="0.5" value="${movement.spent}" data-move-spent aria-label="Movement spent"></label>
+      <label class="cp-muted"><input type="checkbox" data-move-free ${gmFreeMove ? "checked" : ""}> My moves are free</label>` : ""}
+  </div>`;
 }
 var movementOverlayWanted = false;
 var movementOverlayRunner = null;

@@ -12589,7 +12589,7 @@ async function processMovement() {
           await queueTrackerWrite(token.id, () => lib_default.scene.items.updateItems([token.id], (items) => {
             for (const item of items) item.position = { x: last.x, y: last.y };
           }));
-          note = [`\u{1F9F1} ${name}'s move was blocked by a wall and put back`, `${name} tried to move through a wall; the token was returned to its previous position.`, "info"];
+          note = [`\u{1F9F1} ${name}'s move was blocked by a wall and put back`, `${name} tried to move through a wall; the token was returned to its previous position.${playerRole === "GM" ? ` ${describeBlockingWall(from, center)}` : ""}`, "info"];
         } else {
           const meters = await measure(last, pos);
           if (meters != null) {
@@ -12615,6 +12615,15 @@ async function processMovement() {
       }
     }
   }
+}
+function describeBlockingWall(from, to) {
+  const item = sceneItems.find((candidate) => {
+    const segments = wallSegments([candidate]);
+    return segments.length && lineBlocked(from, to, segments);
+  });
+  if (!item) return "";
+  const smoke = Object.entries(item.metadata ?? {}).filter(([key]) => key.startsWith("com.battle-system.smoke/")).map(([key, value]) => `${key.split("/")[1]}=${JSON.stringify(value)}`).join(", ");
+  return `Stopped by ${item.type} on layer ${item.layer} (${item.id.slice(0, 8)})${item.type === "WALL" ? `, blocking=${item.blocking}` : ""}${smoke ? `: ${smoke}` : ""}.`;
 }
 async function undoMovement(tokenId) {
   const token = getCharacterById(tokenId);

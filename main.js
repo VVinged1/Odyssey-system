@@ -5306,7 +5306,7 @@ async function processMovement() {
         if (lineBlocked(from, center, walls)) {
           // Walls are hard: the token goes back where it was.
           await queueTrackerWrite(token.id, () => OBR.scene.items.updateItems([token.id], (items) => { for (const item of items) item.position = { x: last.x, y: last.y }; }));
-          note = [`🧱 ${name}'s move was blocked by a wall and put back`, `${name} tried to move through a wall; the token was returned to its previous position.`, "info"];
+          note = [`🧱 ${name}'s move was blocked by a wall and put back`, `${name} tried to move through a wall; the token was returned to its previous position.${playerRole === "GM" ? ` ${describeBlockingWall(from, center)}` : ""}`, "info"];
         } else {
           const meters = await measure(last, pos);
           if (meters != null) {
@@ -5320,6 +5320,13 @@ async function processMovement() {
     if (changed) await updateTrackerData(token.id, (current) => { const next = structuredClone(current); next.odyssey.movement = movement; return next; });
     if (note) { setStatus(note[1], note[2] === "error" ? "error" : "info"); try { await pushDebugEntry(note[0], note[1], note[2]); } catch (error) { console.warn("[Odyssey] Movement note was saved; public log failed", error); } }
   }
+}
+// Which scene item stopped a move, with its type and Smoke & Spectre data: lets the GM see why a door counts as closed.
+function describeBlockingWall(from, to) {
+  const item = sceneItems.find((candidate) => { const segments = wallSegments([candidate]); return segments.length && lineBlocked(from, to, segments); });
+  if (!item) return "";
+  const smoke = Object.entries(item.metadata ?? {}).filter(([key]) => key.startsWith("com.battle-system.smoke/")).map(([key, value]) => `${key.split("/")[1]}=${JSON.stringify(value)}`).join(", ");
+  return `Stopped by ${item.type} on layer ${item.layer} (${item.id.slice(0, 8)})${item.type === "WALL" ? `, blocking=${item.blocking}` : ""}${smoke ? `: ${smoke}` : ""}.`;
 }
 // Take the last step back (the owner or the GM): the token returns and the metres are given back.
 async function undoMovement(tokenId) {

@@ -32,6 +32,7 @@ try{
  await page.evaluate(()=>{window.odysseyTest.state.items.push({id:'wall',type:'WALL',layer:'DRAWING',visible:true,position:{x:0,y:0},points:[{x:650,y:0},{x:650,y:400}],metadata:{'com.battle-system.smoke/blocking':true}});});
  await place('hero',800,100);await page.waitForFunction(()=>window.odysseyTest.state.items.find(i=>i.id==='hero').position.x===500);
  assert.equal((await mv('hero')).spent,3);
+ await page.waitForFunction(()=>/Stopped by WALL on layer DRAWING/.test(JSON.stringify(window.odysseyTest.state.room)));
  // Over the limit only warns.
  await place('hero',500,500);await waitSpent(7);
  await place('hero',500,900);await waitSpent(11);

@@ -7244,7 +7244,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     const on = values.electronic ?? (kind === "implant" || kind === "weapon"), protection = values.empProtection ?? (kind === "weapon" ? 10 : kind === "implant" ? -10 : 0);
     return '<div class="od-emp-row"><label class="od-check"><input name="electronic" type="checkbox" ' + (on ? "checked" : "") + '>Electronic: affected by EMP</label><label class="od-emp-protection" ' + (on ? "" : "hidden") + '>EMP protection<input name="empProtection" type="number" min="-99" max="999" step="1" value="' + esc2(protection) + '"></label></div>';
   };
-  const cdNote = '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is burned out or destroyed. CD taken: critical damage already suffered (GM correction).</p>';
+  const cdNote = '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is burned out or destroyed.' + (existing.id ? " CD taken: critical damage already suffered (GM correction)." : "") + "</p>";
   const hpFields = () => field("hp", "CD", values.hp ?? 1, "number") + (existing.id ? field("hpDamage", "CD taken", values.hpDamage ?? 0, "number") : "") + cdNote;
   const checkbox = (name, label, checked) => `<label class="od-check"><input name="${name}" type="checkbox" ${checked ? "checked" : ""}>${esc2(label)}</label>`;
   const values = { ...existing, kind: type, acceptsMagazines: existing.acceptsMagazines !== false };
@@ -7269,7 +7269,12 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
   for (const key of Object.keys(values.bonuses?.skills || {})) if (!skillChoices.some(([k]) => k === key)) skillChoices.push([key, key]);
   dialog.innerHTML = `<form><h2>${existing.id ? "Edit item" : "New item"}</h2>${select("kind", "Type", ITEM_TYPES, type)}${field("name", "Name", existing.name || "")}${field("quantity", "Quantity / ammo reserve", existing.quantity ?? 1, "number", 999999)}<div data-type-fields></div><label>Description<textarea name="description" maxlength="2000">${esc2(existing.description || "")}</textarea></label><div class="cp-row"><button type="button" data-cancel>Cancel</button><button type="submit">Save</button></div></form>`;
   const form = dialog.querySelector("form"), host = dialog.querySelector("[data-type-fields]");
-  const rangeEditor = (prefix, value = {}) => `<fieldset class="od-range-reduction"><legend>Range penalty reduction \xB7 per band</legend>${RANGE_BANDS.map(([key, label]) => field(prefix + key, label, value[key] || 0, "number")).join("")}</fieldset>`;
+  const sectionState = /* @__PURE__ */ new Map();
+  const section = (key, title, count2, body) => {
+    const open = sectionState.has(key) ? sectionState.get(key) : count2 > 0;
+    return '<details class="od-section" data-section="' + key + '" ' + (open ? "open" : "") + "><summary>" + title + (count2 ? '<span class="od-section-count">' + count2 + " set</span>" : "") + "</summary>" + body + "</details>";
+  };
+  const rangeEditor = (prefix, value = {}) => section("range:" + prefix, "Range penalty reduction \xB7 per band", RANGE_BANDS.filter(([key]) => Number(value[key])).length, '<fieldset class="od-range-reduction">' + RANGE_BANDS.map(([key, label]) => field(prefix + key, label, value[key] || 0, "number")).join("") + "</fieldset>");
   function bonusEditor(bonuses = {}, allowSkills = true, allowRange = true) {
     const assigned = Object.entries(bonuses.skills || {}), available = skillChoices.filter(([key]) => !assigned.some(([assignedKey]) => key === assignedKey));
     const rows3 = assigned.map(([key, value]) => {
@@ -7278,7 +7283,8 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
       return '<div class="od-bonus-skill-row">' + field("skill:" + key, label + " \xB7 level bonus", value, "number") + category + '<button type="button" data-remove-bonus-skill="' + esc2(key) + '" aria-label="Remove ' + esc2(label) + ' bonus" title="Remove skill bonus">\xD7</button></div>';
     }).join("");
     const picker = '<div class="od-bonus-skill-picker">' + select("bonusSkillChoice", "Skill", [["", "Choose skill"], ...available.map(([key, label]) => [key, label])], "") + field("bonusSkillValue", "Level bonus", 1, "number", 10) + '<button type="button" data-add-existing-bonus-skill title="Add selected skill bonus">+ Skill bonus</button></div>';
-    return '<fieldset class="od-bonuses"><legend>Passive bonuses</legend>' + (allowRange ? rangeEditor("bonusRange:", bonuses.rangeReduction) : "") + ATTRIBUTES.map((k) => field("attr:" + k, k, bonuses.attributes?.[k] || 0, "number")).join("") + (allowSkills ? '<div class="od-bonus-skills">' + rows3 + picker + '<details class="od-new-bonus-skill"><summary>New skill</summary><div class="od-bonus-new-fields">' + field("newBonusSkillName", "New skill name") + field("newBonusSkillValue", "Level bonus", 1, "number", 10) + select("newBonusSkillCategory", "Category", [["combat", "Combat"], ["applied", "Applied"]], "applied") + '<button type="button" data-add-bonus-skill title="Add new skill bonus">+ Skill bonus</button></div></details></div>' : "") + "</fieldset>";
+    const setCount = Object.values(bonuses.attributes || {}).filter(Number).length + assigned.length + (allowRange ? RANGE_BANDS.filter(([key]) => Number(bonuses.rangeReduction?.[key])).length : 0);
+    return section("bonuses", "Passive bonuses", setCount, '<fieldset class="od-bonuses">' + (allowRange ? rangeEditor("bonusRange:", bonuses.rangeReduction) : "") + ATTRIBUTES.map((k) => field("attr:" + k, k, bonuses.attributes?.[k] || 0, "number")).join("") + (allowSkills ? '<div class="od-bonus-skills">' + rows3 + picker + '<details class="od-new-bonus-skill"><summary>New skill</summary><div class="od-bonus-new-fields">' + field("newBonusSkillName", "New skill name") + field("newBonusSkillValue", "Level bonus", 1, "number", 10) + select("newBonusSkillCategory", "Category", [["combat", "Combat"], ["applied", "Applied"]], "applied") + '<button type="button" data-add-bonus-skill title="Add new skill bonus">+ Skill bonus</button></div></details></div>' : "") + "</fieldset>");
   }
   const abilityDrafts = new Map((existing.abilities || []).map((a) => [a.id, structuredClone(a)]));
   function abilityBonusSkill(key = "", value = 0) {
@@ -7373,6 +7379,27 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     for (const input of host.querySelectorAll('[name^="attr:"],[name^="skill:"]')) input.min = "-999";
     form.elements.quantity.closest("label").hidden = kind === "weapon" || kind === "magazine" && !!existing.id;
   }
+  const countSet = (d) => [...d.querySelectorAll('input[type="number"]')].filter((i) => /^(attr:|skill:|bonusRange:|weaponRange:)/.test(i.name) && Number(i.value)).length;
+  form.addEventListener("input", (e) => {
+    for (let d = e.target.closest?.("details[data-section]"); d; d = d.parentElement?.closest("details[data-section]")) {
+      const summary = d.querySelector(":scope>summary"), n2 = countSet(d);
+      let badge = summary.querySelector(".od-section-count");
+      if (!n2) {
+        badge?.remove();
+        continue;
+      }
+      if (!badge) {
+        badge = document.createElement("span");
+        badge.className = "od-section-count";
+        summary.append(badge);
+      }
+      badge.textContent = n2 + " set";
+    }
+  });
+  form.addEventListener("toggle", (e) => {
+    const d = e.target;
+    if (d.matches?.("details[data-section]")) sectionState.set(d.dataset.section, d.open);
+  }, true);
   form.addEventListener("change", (e) => {
     if (e.target.name === "electronic") {
       const protection = form.querySelector(".od-emp-protection");

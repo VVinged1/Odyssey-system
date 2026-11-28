@@ -13,7 +13,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const browser=await chromium.launch(process.env.PLAYWRIGHT_CHANNEL?{channel:process.env.PLAYWRIGHT_CHANNEL}:process.env.PLAYWRIGHT_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_EXECUTABLE,args:['--no-sandbox']}:{});
 try{
  const page=await browser.newPage({viewport:{width:900,height:1100}}),errors=[];page.setDefaultTimeout(10000);page.on('pageerror',e=>errors.push(e.message));
- await page.addInitScript(()=>{globalThis.odysseyInitialInventory={version:5,magazines:[],items:[{id:'nade',name:'Frag grenade',kind:'consumable',subtype:'grenade',quantity:5,blastRadius:1.5,blastDamage:40,blastPenetration:0,effectDuration:'3 rounds',bonuses:{attributes:{Perception:-4},skills:{}}}]};});
+ await page.addInitScript(()=>{globalThis.odysseyInitialInventory={version:5,magazines:[],items:[{id:'nade',name:'Frag grenade',kind:'consumable',subtype:'grenade',quantity:7,blastRadius:1.5,blastDamage:40,blastPenetration:0,effectDuration:'3 rounds',bonuses:{attributes:{Perception:-4},skills:{}}}]};});
  await page.goto(`http://127.0.0.1:${server.address().port}/`);await page.locator('[data-od-action="add-item"]').waitFor({state:'attached'});
  const state=()=>page.evaluate(()=>{const t=window.odysseyTest.data('enemy'),h=window.odysseyTest.data('hero');return {torso:t.body.Torso,effects:t.odyssey.effects,quantity:h.odyssey.inventory.items.find(i=>i.id==='nade').quantity,heroTorso:h.body.Torso.current,local:window.odysseyTest.state.local.length,status:document.querySelector('#statusBox').textContent};});
  const log=()=>page.evaluate(()=>{const room=window.odysseyTest.state.room,key=Object.keys(room).find(k=>/debug/i.test(k));return (room[key]||[]).map(e=>({title:e.title,body:e.body}));});
@@ -42,7 +42,7 @@ try{
  await page.evaluate(()=>window.odysseyTest.state.targetMode.onKeyDown({},{key:'Escape'}));await page.waitForFunction(()=>!window.odysseyTest.state.local.some(i=>i.metadata['com.codex.body-hp/grenade-blast']));await idle();
  // Cancelling the map pick (Esc) spends nothing.
  await clickThrow();await page.waitForFunction(()=>window.odysseyTest.state.targetMode&&/Click the map/.test(document.querySelector('#statusBox').textContent));
- await page.evaluate(()=>window.odysseyTest.state.targetMode.onKeyDown({},{key:'Escape'}));await page.waitForFunction(()=>/Throw cancelled/.test(document.querySelector('#statusBox').textContent));await idle();assert.equal((await state()).quantity,5);
+ await page.evaluate(()=>window.odysseyTest.state.targetMode.onKeyDown({},{key:'Escape'}));await page.waitForFunction(()=>/Throw cancelled/.test(document.querySelector('#statusBox').textContent));await idle();assert.equal((await state()).quantity,7);
  // Throw check with a skill: critical failure drops it at the thrower, critical success, a plain failure beyond 5 m scatters, within 5 m it still lands.
  const seed=values=>page.evaluate(values=>{window.rollSeq=values;Math.random=()=>window.rollSeq.length?window.rollSeq.shift():.5;},values);
  const setSkill=(skill,level)=>page.evaluate(([skill,level])=>{const h=window.odysseyTest.data('hero');h.odyssey.inventory.items[0].useSkill=skill;h.odyssey.skills.Medicine=level;window.odysseyTest.refresh();},[skill,level]);
@@ -53,28 +53,28 @@ try{
  peeked=await peek(450,100,[.5]);assert.match(peeked.text,/Throw succeeded/);assert.equal(peeked.option,'aimed');assert.match(peeked.rolls,/≤5 m: difficulty 0/);// 3.5 m: difficulty 0
  peeked=await peek(1000,100,[.5,.99,.25,.5]);assert.match(peeked.text,/Throw failed/);assert.equal(peeked.option,'scatter');assert.match(peeked.rolls,/5–15 m: d100/);// 9 m: 51 vs 100
  peeked=await peek(2000,100,[.495,.455,.25,.5]);assert.match(peeked.text,/Throw failed/);assert.equal(peeked.option,'scatter');assert.match(peeked.rolls,/d100 \+4/);// 19 m: 50 vs 46+4
- assert.equal((await state()).quantity,5);await setSkill('',0);await seed([]);
+ assert.equal((await state()).quantity,7);await setSkill('',0);await seed([]);
  // On target: only the enemy (hero is 2 m away, radius 1.5). Preview circle is drawn, cancelling the dialog spends nothing.
  await throwAt(300,100);await page.locator('dialog.od-grenade-dialog[open]').waitFor();
  const rows=await page.locator('dialog .od-hit b').allTextContents();assert.deepEqual(rows,['Training Target']);assert.ok((await state()).local>0,'blast circle is shown');
  await page.locator('dialog [data-cancel]').click();await page.waitForFunction(()=>!document.querySelector('dialog[open]'));await idle();
- let s=await state();assert.equal(s.quantity,5);assert.equal(s.local,0,'preview removed');assert.equal(s.torso.current,3);
+ let s=await state();assert.equal(s.quantity,7);assert.equal(s.local,0,'preview removed');assert.equal(s.torso.current,3);
  // Detonate: 40 - 6 armor = 34 → 1 critical; effect with its duration note.
  await throwAt(300,100);await page.locator('dialog.od-grenade-dialog[open]').waitFor();await page.locator('dialog button[type="submit"]').click();
  await page.waitForFunction(()=>window.odysseyTest.data('enemy').body.Torso.current===2);await idle();
- s=await state();assert.equal(s.quantity,4);assert.equal(s.local,0);assert.equal(s.effects.length,1);assert.equal(s.effects[0].bonuses.attributes.Perception,-4);assert.equal(s.effects[0].duration,'3 rounds');
+ s=await state();assert.equal(s.quantity,6);assert.equal(s.local,0);assert.equal(s.effects.length,1);assert.equal(s.effects[0].bonuses.attributes.Perception,-4);assert.equal(s.effects[0].duration,'3 rounds');
  // The public log carries the whole throw: rolls, distance, zones, armor maths, wound changes and the effect.
  const entry=(await log()).find(e=>/throws Frag grenade/.test(e.title));assert.ok(entry,'throw is logged');
  for(const part of ['Odyssey Ranger','Distance to aim','Check','Blast radius','1.5 m','Damage / penetration','40 / 0','Perception -4 · 3 rounds','Training Target','0 m','100%','armor 6 - AP 0 = 6','damage 40 x 100% = 40','margin 34','HP 3/3 · minor 0 · serious 0 -> HP 2/3','Critical damage: 1 Crit'])assert.ok(entry.body.includes(part),'log has: '+part+'\n'+entry.body);
  assert.match(await page.evaluate(()=>window.odysseyTest.data('enemy').history[0].summary),/^Frag grenade: Training Target \(0 m · 100%\)/);
  // GM override: dud explodes nothing but still spends the grenade; nobody gets an avoid option any more.
  await throwAt(300,100);await page.locator('dialog.od-grenade-dialog[open]').waitFor();await page.locator('dialog [name="option"]').selectOption('dud');assert.equal(await page.locator('dialog .od-hit').count(),0);await page.locator('dialog button[type="submit"]').click();
- await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.inventory.items.find(i=>i.id==='nade').quantity===3);await idle();s=await state();assert.equal(s.torso.serious,0);assert.equal(s.effects.length,1);
+ await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.inventory.items.find(i=>i.id==='nade').quantity===5);await idle();s=await state();assert.equal(s.torso.serious,0);assert.equal(s.effects.length,1);
  // Zones: radius 4.5 → hero (2 m from the aim) is in the 50% ring, the enemy at the centre takes 100%.
  await page.evaluate(()=>{window.odysseyTest.data('hero').odyssey.inventory.items[0].blastRadius=4.5;window.odysseyTest.refresh();});
  await throwAt(300,100);await page.locator('dialog.od-grenade-dialog[open]').waitFor();
  assert.deepEqual(await page.locator('dialog .od-hit .cp-muted').allTextContents().then(t=>t.map(x=>x.match(/\d+(\.\d+)? m · \d+%/)[0])),['0 m · 100%','2 m · 50%']);
- await page.locator('dialog button[type="submit"]').click();await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.inventory.items[0].quantity===2);await idle();
+ await page.locator('dialog button[type="submit"]').click();await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.inventory.items[0].quantity===4);await idle();
  s=await state();assert.equal(await page.evaluate(()=>window.odysseyTest.data('hero').body.Torso.serious),1);// 40*.5-6 = 14 → serious hit
  assert.equal(await page.evaluate(()=>window.odysseyTest.data('hero').odyssey.effects.at(-1).bonuses.attributes.Perception),-2);// -4 * 50%
  assert.equal(s.effects.at(-1).bonuses.attributes.Perception,-4);
@@ -82,14 +82,33 @@ try{
  // Dropped at the thrower's feet hits the thrower (hero), not the enemy.
  await throwAt(300,100);await page.locator('dialog.od-grenade-dialog[open]').waitFor();await page.locator('dialog [name="option"]').selectOption('thrower');
  assert.deepEqual(await page.locator('dialog .od-hit b').allTextContents(),['Odyssey Ranger']);await page.locator('dialog button[type="submit"]').click();
- await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.inventory.items.find(i=>i.id==='nade').quantity===1);await page.waitForFunction(()=>/drops at the thrower/.test(document.querySelector('#statusBox').textContent));s=await state();assert.equal(s.heroTorso,2);
+ await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.inventory.items.find(i=>i.id==='nade').quantity===3);await page.waitForFunction(()=>/drops at the thrower/.test(document.querySelector('#statusBox').textContent));s=await state();assert.equal(s.heroTorso,2);
  // Critical success: damage x2 (the effect is not doubled). 80 - 6 armor = 74 → 2 crits.
  await setSkill('Medicine',0);await seed([.999]);const before=await state();await throwAt(300,100);await page.locator('dialog.od-grenade-dialog[open]').waitFor();
  assert.match(await page.locator('dialog .od-hit').first().textContent(),/damage ×2/);await page.locator('dialog button[type="submit"]').click();
- await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.inventory.items.find(i=>i.id==='nade').quantity===0);await page.waitForFunction(()=>{const room=window.odysseyTest.state.room,key=Object.keys(room).find(k=>/debug/i.test(k));return (room[key]||[]).some(e=>/🎯 .*throws Frag grenade/.test(e.title));});
+ await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.inventory.items.find(i=>i.id==='nade').quantity===2);await page.waitForFunction(()=>{const room=window.odysseyTest.state.room,key=Object.keys(room).find(k=>/debug/i.test(k));return (room[key]||[]).some(e=>/🎯 .*throws Frag grenade/.test(e.title));});
  s=await state();assert.equal(before.torso.current-s.torso.current,Math.min(before.torso.current,2));assert.equal(s.effects.at(-1).bonuses.attributes.Perception,-4);assert.equal(s.effects.length,before.effects.length+1);
  const critLog=(await log()).find(e=>/🎯 .*throws Frag grenade/.test(e.title));assert.ok(critLog&&critLog.body.includes('damage 40 x 100% x2 (critical success) = 80')&&critLog.body.includes('margin 74')&&critLog.body.includes('critical success: damage x2'),'critical success logged: '+(critLog&&critLog.body));
  await setSkill('',0);await seed([]);
+ // Walls: a blocking wall between the blast centre and a character shields them. Radius 4.5 at the enemy: the hero (2 m away, behind the wall at x=200) is not hit.
+ await page.evaluate(()=>{window.odysseyTest.state.items.push({id:'wall1',type:'WALL',layer:'FOG',name:'Wall',visible:true,position:{x:0,y:0},rotation:0,scale:{x:1,y:1},points:[{x:200,y:-100},{x:200,y:400}],blocking:true,doubleSided:true,metadata:{}});window.odysseyTest.data('hero').odyssey.inventory.items[0].blastRadius=4.5;window.odysseyTest.refresh();});
+ const checks=()=>page.locator('dialog .od-hit').evaluateAll(rows=>rows.map(r=>({name:r.querySelector('b').textContent,hit:r.querySelector('input').checked,text:r.textContent})));
+ const heroTorso=()=>page.evaluate(()=>JSON.stringify(window.odysseyTest.data('hero').body.Torso)),enemyTorso=()=>page.evaluate(()=>{const e=window.odysseyTest.data('enemy');return JSON.stringify([e.body.Torso,e.odyssey.effects.length]);});// torso may already be at 0: the new effect also counts as a hit
+ await throwAt(300,100);await page.locator('dialog.od-grenade-dialog[open]').waitFor();
+ const wallRows=await checks();assert.deepEqual(wallRows.map(r=>[r.name,r.hit]),[['Training Target',true],['Odyssey Ranger',false]]);assert.match(wallRows[1].text,/behind a wall, not hit/);assert.doesNotMatch(wallRows[0].text,/wall/);
+ const heroBefore=await heroTorso(),enemyBefore=await enemyTorso();await page.locator('dialog button[type="submit"]').click();
+ await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.inventory.items[0].quantity===1);await idle();
+ assert.equal(await heroTorso(),heroBefore,'shielded hero untouched');assert.notEqual(await enemyTorso(),enemyBefore,'enemy in the open is hit');
+ await page.waitForFunction(()=>{const room=window.odysseyTest.state.room,key=Object.keys(room).find(k=>/debug/i.test(k));return (room[key]||[]).some(e=>e.body.includes('Behind a wall, not hit'));});
+ const wallLog=(await log()).find(e=>e.body.includes('Behind a wall, not hit'));assert.ok(wallLog.body.includes('Odyssey Ranger (2 m)'));
+ // The GM can overrule either way: include the shielded hero, exclude the enemy.
+ const heroBefore2=await heroTorso(),enemyBefore2=await enemyTorso();
+ await throwAt(300,100);await page.locator('dialog.od-grenade-dialog[open]').waitFor();
+ await page.locator('dialog .od-hit',{hasText:'Odyssey Ranger'}).locator('input').check();await page.locator('dialog .od-hit',{hasText:'Training Target'}).locator('input').uncheck();
+ await page.locator('dialog button[type="submit"]').click();await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.inventory.items[0].quantity===0);await idle();
+ assert.notEqual(await heroTorso(),heroBefore2,'GM included the shielded hero');assert.equal(await enemyTorso(),enemyBefore2,'GM excluded the enemy');
+ await page.waitForFunction(()=>{const room=window.odysseyTest.state.room,key=Object.keys(room).find(k=>/debug/i.test(k));return (room[key]||[]).some(e=>e.body.includes('GM included despite a wall'));});
+ const forcedLog=(await log()).find(e=>e.body.includes('GM included despite a wall'));assert.ok(forcedLog.body.includes('GM excluded')&&forcedLog.body.includes('Training Target (0 m)'));
  assert.equal(await page.locator('.od-item-usable.is-empty').count(),1);assert.equal(await page.locator('[data-od-action="throw-grenade"]').count(),0);// empty stack: not clickable
- assert.deepEqual(errors,[]);console.log('Grenade flow passed: critical success doubles damage, clickable card, circle follows the cursor, difficulty bands, criticals, scatter, damage zones, cancel, preview circle, damage, effect and duration, dud, thrower override, empty stock.');
+ assert.deepEqual(errors,[]);console.log('Grenade flow passed: walls shield targets (GM can overrule), critical success doubles damage, clickable card, circle follows the cursor, difficulty bands, criticals, scatter, damage zones, cancel, preview circle, damage, effect and duration, dud, thrower override, empty stock.');
 }catch(error){console.error(error);process.exitCode=1;}finally{await browser.close();server.close();}

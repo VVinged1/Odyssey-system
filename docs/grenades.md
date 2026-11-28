@@ -19,15 +19,16 @@ So a frag grenade is "damage", a flashbang is "Endurance/Reaction/Perception pen
    | over 5 up to 15 m | d100 |
    | over 15 m | d100 + 1 for every full metre past 15 (19 m → +4) |
    Ties fail. Criticals are the usual ones: roll ≥95 critical success (lands exactly and **damage ×2**; effect values are not doubled), roll ≤5 critical failure (drops at the thrower's feet). A plain failure **scatters** the grenade 1–3 m in a random direction.
-3. A preview shows the blast circle on the map and everyone inside the radius (centre-to-centre distance and damage share; hidden characters included, players see "Hidden character"). Nothing is spent until **Detonate**; Cancel spends nothing.
-4. The GM can override the detonation point (aimed spot / scattered landing / thrower's feet / dud). There is no per-target avoidance: everyone in the radius is hit according to their ring.
-5. One grenade is spent and everyone hit is written in a single update.
+3. **Walls.** Blocking Owlbear walls (`WALL` items) shield a character: if the straight line from the blast centre to the character's centre crosses a blocking wall, they are not hit. The blast does not bend around corners; open doors (non-blocking walls) are ignored. One-sided walls block from both sides (the side they face is not exposed to extensions). The wall between the thrower and the landing spot is not checked.
+4. A preview shows the blast circle on the map and everyone inside the radius (centre-to-centre distance and damage share; ticked = hit, shielded ones are unticked and marked; hidden characters included, players see "Hidden character"). Nothing is spent until **Detonate**; Cancel spends nothing.
+5. The GM can override the detonation point (aimed spot / scattered landing / thrower's feet / dud) and tick or untick each target (e.g. a token at the very edge of a wall). Players see the list but cannot change it. There is no avoidance: everyone hit takes their ring's share.
+6. One grenade is spent and everyone hit is written in a single update.
 
 ## Damage
 Automatic hit on the **Torso**. Damage and effect fall off from the centre in three equal rings of the radius: **100%** in the inner third, **50%** in the middle third, **25%** in the outer third (boundaries count as the inner ring). The scaled damage (rounded down) is the margin over armor (armor reduced by penetration), using the same thresholds as weapon damage: >0 minor, ≥6 serious, ≥31 critical (1 Crit per started 30). Special protection and worn equipment absorb as for a normal hit. Effect values are scaled the same way, rounding toward zero (a small penalty can vanish at the edge).
 
 ## Public log
-Every throw writes one entry to the combat log with: thrower, grenade, distance, each roll (characteristic d20 and the d100 + skill×10 against the difficulty band), the rolled landing and any GM override, the blast radius with its 100/50/25 ring limits, damage/penetration/effect, and a table per target: distance, ring share, armor − penetration, damage × share, margin, wound label and applied damage, Torso HP/minor/serious before → after (special HP too), and the effect with its duration note. Each target also gets a short line in its own roll history.
+Every throw writes one entry to the combat log with: thrower, grenade, distance, each roll (characteristic d20 and the d100 + skill×10 against the difficulty band), the rolled landing and any GM override, the blast radius with its 100/50/25 ring limits, damage/penetration/effect, and who was shielded by walls or overruled by the GM, and a table per target: distance, ring share, armor − penetration, damage × share, margin, wound label and applied damage, Torso HP/minor/serious before → after (special HP too), and the effect with its duration note. Each target also gets a short line in its own roll history.
 
 ## Notes
 - The public log is stored in room metadata (16 KB limit). Entries are now trimmed to fit (oldest dropped first, a single oversized entry is shortened) so long grenade entries cannot make later log writes fail.

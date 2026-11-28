@@ -1,7 +1,7 @@
 import {playerBodyPartsView} from './ui/playerBodyParts.js';
 import {implantAttacks,resolveAbilitySkill,activateImplantAbility} from './implantAbilities.js';
 import {applyCheckedItemUse,itemUseSummary} from './itemUse.js';
-import {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,resolveThrowCheck,rollThrowCheck} from './grenade.js';
+import {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,resolveThrowCheck,rollThrowCheck,wallSegments,lineBlocked} from './grenade.js';
 import {createFieldDrafts,createTokenWriteQueue} from './fieldDrafts.js';
 import {rangeAdjustment,rangeAdjustmentLabel,distanceMeters} from './rangeRules.js';
 import {createTargetDistance} from './targetDistance.js';
@@ -4868,11 +4868,13 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
   const [dpi, scale] = await Promise.all([OBR.scene.grid.getDpi(), OBR.scene.grid.getScale()]), pxPerMeter = dpi / distanceMeters(1, scale);
   const offset = scatterOffset(Math.random(), Math.random());
   const points = { aimed: aim, thrower: origin, scatter: { x: aim.x + offset.dx * pxPerMeter, y: aim.y + offset.dy * pxPerMeter } };
-  const tokens = (await OBR.scene.items.getItems()).filter(isCharacterToken);
+  const sceneAll = await OBR.scene.items.getItems(), tokens = sceneAll.filter(isCharacterToken), walls = wallSegments(sceneAll);
+  const centers = new Map(await Promise.all(tokens.map(async (token) => [token.id, await tokenCenter(token)])));
   const options = {};
   for (const key of new Set([resolution.landing, "aimed", "thrower"])) {
-    const hits = await blastTargets(points[key], tokens, item.blastRadius, async (point, token) => measure(point, await tokenCenter(token)));
-    options[key] = { center: points[key], affected: hits.map(({ token, meters }) => ({ id: token.id, name: token.visible === false && playerRole !== "GM" ? "Hidden character" : getCharacterName(token), meters: Math.round(meters * 10) / 10, factor: blastFactor(meters, item.blastRadius) })) };
+    const hits = await blastTargets(points[key], tokens, item.blastRadius, async (point, token) => measure(point, centers.get(token.id)));
+    // A blocking wall between the blast centre and a token's centre shields it (straight line, the blast does not bend around corners).
+    options[key] = { center: points[key], entries: hits.map(({ token, meters }) => ({ id: token.id, name: token.visible === false && playerRole !== "GM" ? "Hidden character" : getCharacterName(token), meters: Math.round(meters * 10) / 10, factor: blastFactor(meters, item.blastRadius), covered: lineBlocked(points[key], centers.get(token.id), walls) })) };
   }
   return { sourceId, itemId, itemName: item.name, radius: item.blastRadius, distance: Math.round(distance * 10) / 10, proposed: resolution.landing, crit: resolution.crit,
     rolled: check.mode !== "none", success: check.success, rolls: checkStagesText(check), stages: structuredClone(check.stages), scatterMeters: Math.round(offset.meters * 10) / 10, options };
@@ -4925,7 +4927,7 @@ function grenadeTargetSummary(hit, info) {
   return `${hit.name} (${hit.meters} m · ${Math.round(info.factor * 100)}%): ${parts.join("; ") || "no effect"}`;
 }
 // The complete record of a throw for the public combat log.
-function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
+function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits, walls }) {
   const where = { aimed: "on the aimed spot", scatter: "missed, scattered " + prep.scatterMeters + " m from the aim point", thrower: "dropped at the thrower's feet", dud: "dud, no explosion" };
   const stages = prep.stages.map((stage) => stage.kind === "attribute"
     ? [`Characteristic ${stage.name}`, `d20 ${stage.result.roll} vs ${stage.result.finalAttribute} → ${stage.result.result}`]
@@ -4940,6 +4942,10 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
     ["Damage / penetration", item.blastDamage > 0 ? `${item.blastDamage} / ${item.blastPenetration}` : "none"]];
   const effectBonuses = bonusLine(blastBonuses(item, 1));
   if (effectBonuses) blastRows.push(["Effect", effectBonuses + (item.effectDuration ? ` · ${item.effectDuration}` : "")]);
+  const names = (list) => list.map((e) => `${e.name} (${e.meters} m)`).join(", ");
+  if (walls.blocked.length) blastRows.push(["Behind a wall, not hit", names(walls.blocked)]);
+  if (walls.forced.length) blastRows.push(["GM included despite a wall", names(walls.forced)]);
+  if (walls.removed.length) blastRows.push(["GM excluded", names(walls.removed)]);
   const blastTable = formatTextTable(["Blast", "Value"], blastRows);
   const targetRows = hits.flatMap(({ hit, info }) => {
     const d = info.damage;
@@ -4954,11 +4960,15 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
 }
 
 // Spends the grenade and applies the blast to every affected token in one write.
-async function commitGrenadeThrow(prep, { option } = {}) {
+async function commitGrenadeThrow(prep, { option, hitIds } = {}) {
   const gm = playerRole === "GM", key = gm && option ? option : prep.proposed;
   const chosen = key === "dud" ? null : prep.options[key];
   if (key !== "dud" && !chosen) throw new Error("Unknown detonation point.");
-  const affected = chosen?.affected ?? [], ids = [...new Set([prep.sourceId, ...affected.map((a) => a.id)])];
+  // Default: everyone in the radius who is not behind a wall. Only the GM can overrule that per target.
+  const entries = chosen?.entries ?? [], picked = gm && Array.isArray(hitIds) ? new Set(hitIds) : null;
+  const isHit = (e) => (picked ? picked.has(e.id) : !e.covered), affected = entries.filter(isHit);
+  const walls = { blocked: entries.filter((e) => e.covered && !isHit(e)), forced: entries.filter((e) => e.covered && isHit(e)), removed: entries.filter((e) => !e.covered && !isHit(e)) };
+  const ids = [...new Set([prep.sourceId, ...affected.map((a) => a.id)])];
   let hits = [], logItem = null, actorName = "";
   await queueTrackerWrite(prep.sourceId, () => OBR.scene.items.updateItems(ids, (items) => {
     const source = items.find((t) => t.id === prep.sourceId);
@@ -4989,7 +4999,7 @@ async function commitGrenadeThrow(prep, { option } = {}) {
   const where = key === "dud" ? "a dud: nothing explodes" : key === "scatter" ? "the throw goes wide" : key === "thrower" ? "the grenade drops at the thrower's feet" : "on target";
   const crit = prep.crit === "success" ? " 🎯" : prep.crit === "failure" ? " 💀" : "";
   const summary = `${actorName} throws ${logItem.name}${crit}: ${where}. ${hits.length ? hits.map(({ hit, info }) => grenadeTargetSummary(hit, info)).join(" · ") : "Nobody is in the blast."}`;
-  try { await pushDebugEntry(`${prep.crit === "success" ? "🎯" : prep.crit === "failure" ? "💀" : "💥"} ${actorName} throws ${logItem.name}`, formatGrenadeDebug({ actorName, item: logItem, prep, key, overridden: key !== prep.proposed, hits }), hits.length ? "success" : "info"); }
+  try { await pushDebugEntry(`${prep.crit === "success" ? "🎯" : prep.crit === "failure" ? "💀" : "💥"} ${actorName} throws ${logItem.name}`, formatGrenadeDebug({ actorName, item: logItem, prep, key, overridden: key !== prep.proposed, hits, walls }), hits.length ? "success" : "info"); }
   catch (error) { console.warn("[Odyssey] Throw was saved; public log failed", error); }
   await clearGrenadeBlast();
   return { summary };

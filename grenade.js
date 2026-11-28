@@ -87,3 +87,27 @@ export async function blastTargets(center, tokens, radiusMeters, measure) {
   }
   return hits.sort((a, b) => a.meters - b.meters);
 }
+
+// ---- Walls (Owlbear WALL items: a polyline of points, blocking on/off) -------------------------
+// One-sided walls are treated as blocking from both sides: the side convention is not exposed to us.
+export function wallSegments(items) {
+  const segments = [];
+  for (const wall of items || []) {
+    if (wall?.type !== 'WALL' || wall.blocking === false || !Array.isArray(wall.points) || wall.points.length < 2) continue;
+    const rad = (Number(wall.rotation) || 0) * Math.PI / 180, cos = Math.cos(rad), sin = Math.sin(rad);
+    const sx = Number(wall.scale?.x ?? 1), sy = Number(wall.scale?.y ?? 1), ox = Number(wall.position?.x) || 0, oy = Number(wall.position?.y) || 0;
+    const world = wall.points.map(p => ({x: ox + p.x * sx * cos - p.y * sy * sin, y: oy + p.x * sx * sin + p.y * sy * cos}));
+    for (let i = 1; i < world.length; i++) segments.push([world[i - 1].x, world[i - 1].y, world[i].x, world[i].y]);
+  }
+  return segments;
+}
+const side = (ax, ay, bx, by, cx, cy) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+const within = (a, b, c) => c >= Math.min(a, b) - 1e-9 && c <= Math.max(a, b) + 1e-9;
+function crosses(px, py, qx, qy, ax, ay, bx, by) {
+  const d1 = side(px, py, qx, qy, ax, ay), d2 = side(px, py, qx, qy, bx, by), d3 = side(ax, ay, bx, by, px, py), d4 = side(ax, ay, bx, by, qx, qy);
+  if (d1 * d2 < 0 && d3 * d4 < 0) return true;
+  const on = (d, x1, y1, x2, y2, x, y) => Math.abs(d) < 1e-9 && within(x1, x2, x) && within(y1, y2, y);
+  return on(d1, px, py, qx, qy, ax, ay) || on(d2, px, py, qx, qy, bx, by) || on(d3, ax, ay, bx, by, px, py) || on(d4, ax, ay, bx, by, qx, qy);
+}
+// Is the straight line between two points cut by any wall segment?
+export const lineBlocked = (from, to, segments) => segments.some(([ax, ay, bx, by]) => crosses(from.x, from.y, to.x, to.y, ax, ay, bx, by));

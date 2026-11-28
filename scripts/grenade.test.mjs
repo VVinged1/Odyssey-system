@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 // grenade.js reuses the real V1 damage math, which lives in a module that imports the Owlbear SDK: bundle it against the test SDK.
 const root=path.resolve(fileURLToPath(new URL('..',import.meta.url)));
 const bundle=await build({entryPoints:[path.join(root,'grenade.js')],bundle:true,format:'esm',platform:'node',write:false,alias:{'@owlbear-rodeo/sdk':path.join(root,'scripts/fixtures/mockSdk.js')}});
-const {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,throwDifficulty,rollThrowCheck,resolveThrowCheck,SCATTER_METERS}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
+const {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets,blastFactor,wallSegments,lineBlocked,throwDifficulty,rollThrowCheck,resolveThrowCheck,SCATTER_METERS}=await import('data:text/javascript;base64,'+Buffer.from(bundle.outputFiles[0].text).toString('base64'));
 let n=0;const test=(name,fn)=>{fn();n++;console.log('PASS',name);};
 const seq=values=>{const queue=[...values];return ()=>{if(!queue.length)throw Error('Unexpected random draw.');return queue.shift();};};
 const stage=outcome=>({kind:'skill',result:{outcome}});
@@ -63,6 +63,26 @@ test('Effect bonuses scale and round toward zero; vanished entries are dropped',
   assert.deepEqual([blastBonuses(item,.5).attributes,blastBonuses(item,.5).skills],[{Reaction:-2,Perception:-1},{Shoot:-2}]);
   assert.deepEqual([blastBonuses(item,.25).attributes,blastBonuses(item,.25).skills],[{Reaction:-1},{Shoot:-1}]);
   assert.equal(hasBlastEffect(item),true);assert.equal(hasBlastEffect({bonuses:blastBonuses({bonuses:{attributes:{Endurance:-1},skills:{}}},.25)}),false);assert.equal(hasBlastEffect({}),false);
+});
+const wall=(over={})=>({type:'WALL',blocking:true,doubleSided:true,position:{x:0,y:0},rotation:0,scale:{x:1,y:1},points:[{x:200,y:-100},{x:200,y:400}],...over});
+test('Walls: blocking WALL items become world-space segments (position, rotation, scale); open doors and other items are ignored',()=>{
+  assert.deepEqual(wallSegments([wall()]),[[200,-100,200,400]]);
+  assert.deepEqual(wallSegments([wall({position:{x:10,y:20}})]),[[210,-80,210,420]]);
+  assert.deepEqual(wallSegments([wall({scale:{x:2,y:.5}})]),[[400,-50,400,200]]);
+  const rotated=wallSegments([wall({rotation:90,points:[{x:0,y:0},{x:100,y:0}]})])[0];assert.ok(Math.abs(rotated[2]-0)<1e-9&&Math.abs(rotated[3]-100)<1e-9);// 90 degrees turns +x into +y
+  assert.deepEqual(wallSegments([wall({blocking:false}),{type:'IMAGE',points:[{x:0,y:0},{x:1,y:1}]},wall({points:[{x:0,y:0}]})]),[]);
+  assert.equal(wallSegments([wall({points:[{x:0,y:0},{x:10,y:0},{x:10,y:10}]})]).length,2);// a polyline: one segment per pair
+});
+test('Line of sight: crossing blocks; same side, past the end, parallel and gaps do not; touching counts as blocked',()=>{
+  const segs=wallSegments([wall()]),block=(a,b)=>lineBlocked(a,b,segs);// wall: x=200 from y=-100 to y=400
+  assert.equal(block({x:300,y:100},{x:100,y:100}),true);assert.equal(block({x:100,y:100},{x:300,y:100}),true);// either direction
+  assert.equal(block({x:300,y:100},{x:250,y:100}),false);// same side
+  assert.equal(block({x:300,y:500},{x:100,y:500}),false);// passes below the wall's end
+  assert.equal(block({x:300,y:-300},{x:150,y:-300}),false);
+  assert.equal(block({x:300,y:100},{x:300,y:300}),false);// parallel
+  assert.equal(block({x:300,y:100},{x:200,y:100}),true);// ends exactly on the wall
+  assert.equal(block({x:200,y:-300},{x:200,y:600}),true);// collinear overlap
+  assert.equal(block({x:300,y:100},{x:100,y:100}),true);assert.equal(lineBlocked({x:0,y:0},{x:10,y:10},[]),false);
 });
 await (async()=>{
   const tokens=[{id:'a',d:0},{id:'b',d:4.9},{id:'c',d:5},{id:'d',d:5.01},{id:'e',d:null}];

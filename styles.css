@@ -1291,3 +1291,5 @@ select {
 body.od-giving,body.od-giving *{cursor:grabbing!important;user-select:none;-webkit-user-select:none}
 .od-give-chip.is-over{background:rgba(62,166,255,.22);border-style:solid;border-color:#3ea6ff;color:var(--text)}
 .od-drag-ghost{position:fixed;left:0;top:0;z-index:10000;pointer-events:none;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 10px;border:1px solid #3ea6ff;border-radius:999px;background:var(--panel-2);color:var(--text);font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.45)}
+.od-grenade-dialog .od-avoid{display:flex;flex-direction:row;align-items:center;gap:10px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2)}
+.od-grenade-dialog .od-avoid input{width:18px;height:18px;flex:none}.od-grenade-dialog .od-avoid input:disabled{opacity:.4}

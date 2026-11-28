@@ -438,7 +438,7 @@ function normalizeBonuses(raw) {
 }
 function normalizeEffects(raw) {
   const seen = /* @__PURE__ */ new Set();
-  return (Array.isArray(raw) ? raw : []).slice(0, 100).filter((e) => e && typeof e.id === "string" && !seen.has(e.id) && seen.add(e.id)).map((e) => ({ id: e.id.slice(0, 120), name: String(e.name || "Effect").slice(0, 120), bonuses: normalizeBonuses(e.bonuses), ...e.sourceItemId ? { sourceItemId: String(e.sourceItemId).slice(0, 120) } : {} }));
+  return (Array.isArray(raw) ? raw : []).slice(0, 100).filter((e) => e && typeof e.id === "string" && !seen.has(e.id) && seen.add(e.id)).map((e) => ({ id: e.id.slice(0, 120), name: String(e.name || "Effect").slice(0, 120), bonuses: normalizeBonuses(e.bonuses), ...e.duration ? { duration: String(e.duration).slice(0, 80) } : {}, ...e.sourceItemId ? { sourceItemId: String(e.sourceItemId).slice(0, 120) } : {} }));
 }
 function equipmentFits(item, partName, part) {
   const slots = Array.isArray(item.slots) ? item.slots : [item.slot || "any"];
@@ -647,7 +647,7 @@ function setCombinedPartHp(tracker, partName, value) {
 }
 function useItemOnTracker(target, item, partName, effectId) {
   var _a;
-  if (item.subtype === "grenade") throw new Error("Grenades are a placeholder; no action is performed.");
+  if (item.subtype === "grenade") throw new Error("Throw grenades with the Throw action.");
   if (item.subtype === "stim") {
     (_a = target.odyssey).effects ?? (_a.effects = []);
     if (target.odyssey.effects.length >= 100) throw new Error("Too many active effects.");
@@ -753,339 +753,6 @@ function itemUseSummary(result) {
   return result.itemName + " \xB7 " + (result.success ? "effect applied" : "no effect") + " \xB7 1 item spent" + (stages.length ? " \xB7 " + stages.join(" \u2192 ") : "");
 }
 
-// fieldDrafts.js
-function createFieldDrafts() {
-  const tokens = /* @__PURE__ */ new Map();
-  let revision = 0;
-  return {
-    set(tokenId, key, value) {
-      if (!tokens.has(tokenId)) tokens.set(tokenId, /* @__PURE__ */ new Map());
-      const draft2 = { value, revision: ++revision };
-      tokens.get(tokenId).set(key, draft2);
-      return draft2;
-    },
-    get(tokenId, key) {
-      return tokens.get(tokenId)?.get(key);
-    },
-    finish(tokenId, key, draft2) {
-      const rows2 = tokens.get(tokenId);
-      if (rows2?.get(key) !== draft2) return;
-      rows2.delete(key);
-      if (!rows2.size) tokens.delete(tokenId);
-    },
-    clear(tokenId) {
-      tokens.delete(tokenId);
-    }
-  };
-}
-function createTokenWriteQueue() {
-  const pending = /* @__PURE__ */ new Map();
-  return (tokenId, write) => {
-    const task = (pending.get(tokenId) || Promise.resolve()).catch(() => {
-    }).then(write);
-    pending.set(tokenId, task);
-    const cleanup = () => {
-      if (pending.get(tokenId) === task) pending.delete(tokenId);
-    };
-    task.then(cleanup, cleanup);
-    return task;
-  };
-}
-
-// targetDistance.js
-function distanceLabel(cells, scale) {
-  if (!Number.isFinite(cells) || cells < 0) throw new Error("Distance is unavailable.");
-  const digits = Math.max(0, Math.min(5, Number(scale?.parsed?.digits) || 0)), multiplier = Number(scale?.parsed?.multiplier) || 1;
-  const format = (n2, d, min = 0) => Number(n2.toFixed(d)).toLocaleString("en-US", { minimumFractionDigits: min, maximumFractionDigits: d, useGrouping: false });
-  const unit = String(scale?.parsed?.unit || "");
-  return format(cells, 2) + " cells" + (unit ? " \xB7 " + format(cells * multiplier, digits, digits) + unit : "");
-}
-function createTargetDistance({ OBR: OBR2, buildRuler: buildRuler2, onRead, context = "main" }) {
-  const key = "com.codex.body-hp/target-distance", id = crypto.randomUUID();
-  let request = 0, generation = 0, timer = null, latest2 = null, added = false, chain = Promise.resolve(), scalePromise = null;
-  const cache = /* @__PURE__ */ new Map();
-  const initialize = OBR2.scene.local.getItems().then((items) => {
-    const ids = items.filter((i) => i.metadata?.[key] === context).map((i) => i.id);
-    if (ids.length) return OBR2.scene.local.deleteItems(ids);
-  }).catch(() => {
-  });
-  const center = async (target) => target.id ? (await OBR2.scene.items.getItemBounds([target.id])).center : target;
-  async function read(source, target) {
-    const cacheKey = JSON.stringify([source.id, source.position, source.scale, source.rotation, source.grid, source.image?.width, source.image?.height, target.id, target.position || target, target.scale, target.rotation, target.grid, target.image?.width, target.image?.height]);
-    if (!cache.has(cacheKey)) {
-      if (cache.size >= 32) cache.clear();
-      const promise = (async () => {
-        const [from, to, scale] = await Promise.all([center(source), center(target), scalePromise ?? (scalePromise = OBR2.scene.grid.getScale())]);
-        const cells = await OBR2.scene.grid.getDistance(from, to);
-        return { sourceId: source.id, targetId: target.id || "", from, to, cells, meters: distanceMeters(cells, scale), label: distanceLabel(cells, scale) };
-      })();
-      cache.set(cacheKey, promise);
-      promise.catch(() => {
-        if (cache.get(cacheKey) === promise) cache.delete(cacheKey);
-      });
-    }
-    return cache.get(cacheKey);
-  }
-  const publish = async (source, target, preview, epoch) => {
-    const current2 = ++request;
-    try {
-      const reading = await read(source, target);
-      if (epoch !== generation || current2 !== request) return preview ? null : reading;
-      onRead(reading);
-      if (preview) {
-        chain = chain.catch(() => {
-        }).then(async () => {
-          await initialize;
-          if (epoch !== generation || current2 !== request) return;
-          if (!added) {
-            const ruler = buildRuler2().id(id).name("Odyssey target distance").startPosition(reading.from).endPosition(reading.to).measurement(reading.label).variant("DASHED").layer("RULER").locked(true).disableHit(true).metadata({ [key]: context }).build();
-            await OBR2.scene.local.addItems([ruler]);
-            added = true;
-          } else await OBR2.scene.local.updateItems([id], (items) => {
-            if (epoch === generation && current2 === request && items[0]) {
-              items[0].startPosition = reading.from;
-              items[0].endPosition = reading.to;
-              items[0].measurement = reading.label;
-            }
-          }, true);
-        });
-        await chain;
-      }
-      return reading;
-    } catch {
-      if (epoch === generation && current2 === request) onRead(null);
-      return null;
-    }
-  };
-  return {
-    preview(source, target) {
-      latest2 = { source, target };
-      if (timer) return;
-      const epoch = generation;
-      timer = setTimeout(() => {
-        timer = null;
-        const next = latest2;
-        if (next) void publish(next.source, next.target, true, epoch);
-      }, 80);
-    },
-    measure(source, target) {
-      return publish(source, target, false, generation);
-    },
-    invalidate() {
-      generation++;
-      request++;
-      cache.clear();
-      scalePromise = null;
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      if (latest2) this.preview(latest2.source, latest2.target);
-    },
-    async clear() {
-      generation++;
-      request++;
-      latest2 = null;
-      if (timer) {
-        clearTimeout(timer);
-        timer = null;
-      }
-      chain = chain.catch(() => {
-      }).then(async () => {
-        await initialize;
-        if (added) {
-          await OBR2.scene.local.deleteItems([id]);
-          added = false;
-        }
-      });
-      await chain.catch(() => {
-      });
-    }
-  };
-}
-
-// ui/combatLayout.js
-function arrangeCombatPanels(root = document) {
-  for (const panel of root.querySelectorAll("[data-combat-layout]:not([data-combat-arranged])")) {
-    panel.dataset.combatArranged = "true";
-    const kind = panel.dataset.combatLayout;
-    const grid = document.createElement("div");
-    grid.className = "od-combat-grid";
-    const cards = ["Weapon & skill", kind === "manual" ? "Manual defense" : "Target", "Action"].map((title) => {
-      const card = document.createElement("section");
-      card.className = "od-combat-card";
-      const heading = document.createElement("div");
-      heading.className = "od-combat-title";
-      heading.textContent = title;
-      card.append(heading);
-      grid.append(card);
-      return card;
-    });
-    for (const field of [...panel.querySelectorAll("label.field-stack")]) {
-      const control = field.querySelector("[data-attack-field],[data-manual-attack-field],input,select,button,[id],.combat-value");
-      const key = control?.dataset.attackField || control?.dataset.manualAttackField || control?.id || control?.dataset.action || "";
-      const isWeapon = ["skill", "weaponName", "weaponDamage", "ammoId", "rounds", "attackSourceName", "attackSkill", "weaponAccuracy"].includes(key) || field.querySelector("[data-weapon-accuracy-display]");
-      const isTarget = ["distanceMeters", "targetPart", "targetName", "targetTokenId", "pick-attack-target", "pickTargetBtn", "clearTargetBtn", "manualArmor", "manualParry"].includes(key) || field.querySelector(".combat-value:not([data-weapon-accuracy-display])");
-      cards[isWeapon ? 0 : isTarget ? 1 : 2].append(field);
-    }
-    for (const hidden of [...panel.querySelectorAll('input[type="hidden"]')]) cards[1].append(hidden);
-    for (const note of [...panel.querySelectorAll(".combat-notes")]) cards[2].append(note);
-    const notes = [...panel.querySelectorAll(":scope > .muted")];
-    if (notes.length) {
-      const details2 = document.createElement("details");
-      details2.className = "combat-notes";
-      const summary = document.createElement("summary");
-      summary.textContent = "Attack rules";
-      details2.append(summary, ...notes);
-      cards[2].append(details2);
-    }
-    const footer = document.createElement("div");
-    footer.className = "od-combat-footer";
-    const attack = panel.querySelector('[data-action="perform-attack"],[data-action="perform-manual-attack"],#environmentAttackBtn');
-    const pick = cards[1].querySelector('[data-action="pick-attack-target"],#pickTargetBtn');
-    const wide = (button, label) => {
-      button.classList.remove("od-icon-button");
-      button.classList.add("od-wide-action");
-      button.textContent = label;
-      button.title = label;
-      button.setAttribute("aria-label", label);
-      footer.append(button);
-    };
-    if (attack) wide(attack, kind === "manual" ? "No Target Attack" : "Attack");
-    if (pick) {
-      const field = pick.closest("label");
-      wide(pick, /cancel/i.test(pick.textContent || pick.title) ? "Cancel Target Pick" : "Pick Target On Map");
-      field?.remove();
-    }
-    for (const obsolete of [...panel.querySelectorAll(":scope > .combat-action,:scope > .row")]) obsolete.remove();
-    for (const obsolete of [...panel.querySelectorAll(":scope > .combat-form-grid,:scope > .combat-modifiers")]) obsolete.remove();
-    panel.append(grid, footer);
-    panel.classList.add("od-combat-panel");
-  }
-}
-
-// ui/tooltips.js
-function installTooltips() {
-  const tip = document.createElement("div");
-  tip.className = "od-tooltip";
-  tip.id = "od-hover-tooltip";
-  tip.setAttribute("role", "tooltip");
-  tip.setAttribute("popover", "manual");
-  document.body.append(tip);
-  let active = null;
-  const hide = () => {
-    tip.classList.remove("visible");
-    active?.removeAttribute("aria-describedby");
-    active = null;
-  };
-  const show = (node) => {
-    hide();
-    const text2 = node.dataset.descriptionText || node.dataset.tooltip || node.getAttribute("title") || node.getAttribute("aria-label");
-    if (!text2) return;
-    active = node;
-    tip.textContent = text2;
-    node.setAttribute("aria-describedby", tip.id);
-    const host = node.closest("dialog[open]") || document.body;
-    if (tip.matches(":popover-open")) tip.hidePopover();
-    if (tip.parentElement !== host) host.append(tip);
-    tip.showPopover();
-    const r = node.getBoundingClientRect();
-    tip.style.left = Math.max(8, Math.min(r.left, innerWidth - 328)) + "px";
-    tip.style.top = Math.max(8, Math.min(r.bottom + 7, innerHeight - tip.offsetHeight - 8)) + "px";
-    requestAnimationFrame(() => {
-      if (active === node) tip.classList.add("visible");
-    });
-  };
-  document.addEventListener("pointerover", (e) => {
-    const node = e.target.closest?.("button,[data-tooltip]");
-    if (node && node !== active && !node.contains(e.relatedTarget)) show(node);
-  });
-  document.addEventListener("pointerout", (e) => {
-    if (active && !active.contains(e.relatedTarget)) hide();
-  });
-  document.addEventListener("focusin", (e) => {
-    const node = e.target.closest?.("button,[data-tooltip]");
-    if (node) show(node);
-  });
-  document.addEventListener("focusout", hide);
-  document.addEventListener("pointerdown", hide);
-  document.addEventListener("scroll", hide, true);
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") hide();
-  });
-  new MutationObserver(() => {
-    if (active && !active.isConnected) hide();
-  }).observe(document.body, { childList: true, subtree: true });
-}
-
-// ui/compactButtons.js
-var paths = {
-  info: "M12 11v6 M12 7h.01 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
-  plus: "M12 5v14M5 12h14",
-  close: "m6 6 12 12M18 6 6 18",
-  edit: "m4 16-1 5 5-1L20 8l-4-4Z M14 6l4 4",
-  save: "M5 3h13l3 3v15H3V3Z M7 3v6h10V3 M7 21v-8h10v8",
-  refresh: "M20 7v5h-5M4 17v-5h5 M5 8a8 8 0 0 1 13-3l2 3 M19 16a8 8 0 0 1-13 3l-2-3",
-  target: "M12 2v4m0 12v4M2 12h4m12 0h4 M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M12 10v4m-2-2h4",
-  download: "M12 3v12m-5-5 5 5 5-5 M4 16v5h16v-5",
-  upload: "M12 16V4m-5 5 5-5 5 5 M4 16v5h16v-5",
-  cloud: "M6 18a4 4 0 0 1-1-8 7 7 0 0 1 13-1 5 5 0 0 1 0 9Z M12 10v8m-3-3 3 3 3-3",
-  shield: "m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Z",
-  dice: "M4 4h16v16H4Z M8 8h.01 M16 8h.01 M12 12h.01 M8 16h.01 M16 16h.01",
-  attack: "m4 3 16 17m0-17L4 20 M3 15l6 6m6-18 6 6",
-  heal: "M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z",
-  book: "M3 4h7l2 2 2-2h7v15h-7l-2 2-2-2H3Z M12 6v15",
-  play: "m8 4 12 8-12 8Z",
-  box: "m3 7 9-4 9 4v13H3Z M3 7l9 4 9-4 M12 11v9",
-  window: "M3 3h18v18H3Z M3 8h18 M8 8v13",
-  copy: "M8 8h13v13H8Z M16 8V3H3v13h5"
-};
-function iconFor(text2) {
-  if (/description/i.test(text2)) return "info";
-  if (/cancel|clear|remove|delete|unequip|detach|close/i.test(text2)) return "close";
-  if (/edit|rename|set rounds|set magazine/i.test(text2)) return "edit";
-  if (/duplicate/i.test(text2)) return "copy";
-  if (/export|empty to|load from/i.test(text2)) return "download";
-  if (/import/i.test(text2)) return "upload";
-  if (/account/i.test(text2)) return "cloud";
-  if (/save/i.test(text2)) return "save";
-  if (/add|new|^\+/i.test(text2)) return "plus";
-  if (/reload|refresh|rebuild|fill|sync/i.test(text2)) return "refresh";
-  if (/select|pick|target|focus/i.test(text2)) return "target";
-  if (/roll|d100|dice/i.test(text2)) return "dice";
-  if (/attack|resolve/i.test(text2)) return "attack";
-  if (/heal|repair/i.test(text2)) return "heal";
-  if (/equip/i.test(text2)) return "shield";
-  if (/template/i.test(text2)) return "book";
-  if (/hud|window|open/i.test(text2)) return "window";
-  if (/use|apply/i.test(text2)) return "play";
-  return "box";
-}
-function installCompactButtons() {
-  installTooltips();
-  const enhance = () => {
-    for (const button of document.querySelectorAll("button")) {
-      if (button.matches(".cp-attr,.cp-skill-card,.list-item,.od-wide-action,.od-wound-button") || button.querySelector("[data-compact-icon]")) continue;
-      const text2 = button.textContent.trim();
-      if (!text2 || text2.length <= 2) continue;
-      button.title = text2;
-      button.setAttribute("aria-label", text2);
-      button.classList.add("od-icon-button");
-      button.innerHTML = `<svg data-compact-icon viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[iconFor(text2)]}"></path></svg>`;
-    }
-  };
-  let scheduled = false;
-  new MutationObserver(() => {
-    if (scheduled) return;
-    scheduled = true;
-    queueMicrotask(() => {
-      scheduled = false;
-      enhance();
-    });
-  }).observe(document.body, { childList: true, subtree: true, characterData: true });
-  enhance();
-}
-
 // itemGroups.js
 var stable = (value) => Array.isArray(value) ? value.map(stable) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((k) => [k, stable(value[k])])) : value;
 var itemNameKey = (item) => String(item.name || "").trim().toLocaleLowerCase();
@@ -1136,6 +803,7 @@ function mergeInventoryStacks(items, preferredId = "", skillLabels = {}) {
 // inventory.js
 var LIMIT = 2e3;
 var int = (v, max = 999999) => Math.min(max, Math.max(0, Math.floor(Number(v) || 0)));
+var num = (v, max = 999) => Math.min(max, Math.max(0, Math.round((Number(v) || 0) * 10) / 10));
 var text = (v, max = 120) => String(v ?? "").trim().slice(0, max);
 var kinds = /* @__PURE__ */ new Set(["item", "consumable", "medical", "tool", "resource", "armor", "shield", "implant"]);
 function newId() {
@@ -1160,6 +828,11 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     slot: text(r.slot || "any", 40),
     criticalMax: int(r.criticalMax, 999),
     criticalDamage: int(r.criticalDamage, int(r.criticalMax, 999)),
+    blastRadius: num(r.blastRadius, 999),
+    throwRange: num(r.throwRange, 999),
+    blastDamage: int(r.blastDamage, 999),
+    blastPenetration: Math.max(-99, Math.min(99, Math.trunc(Number(r.blastPenetration) || 0))),
+    effectDuration: text(r.effectDuration, 80),
     playerRemovable: r.playerRemovable === true,
     bonuses: normalizeBonuses(["resource", "implant"].includes(r.kind) ? { ...r.bonuses, rangeReduction: {} } : r.bonuses),
     abilities: (Array.isArray(r.abilities) ? r.abilities : []).slice(0, 20).map((a, j) => ({ id: text(a.id || "ability-" + j), name: text(a.name) || "Ability", level: int(a.level, 10), description: text(a.description, 2e3), ...a.kind && a.kind !== "skill" ? { kind: ["bonus", "attack"].includes(a.kind) ? a.kind : "skill", bonuses: normalizeBonuses(a.bonuses), damage: int(a.damage, 999), accuracy: Math.max(-999, Math.min(999, Number(a.accuracy) || 0)), skill: text(a.skill, 80) } : {} })),
@@ -1445,997 +1118,6 @@ function saveInventoryEntry(tracker, origin, values, id) {
   }
   o.inventory = normalizeInventory(o.inventory, o.weapons.ranged, id, o.skillLabels);
   reconcileEquipment(tracker);
-}
-
-// transfer.js
-var TRANSFERABLE_TYPES = ["item", "ammo", "magazine", "weapon-melee", "weapon-ranged"];
-var sameAmmo = (a, b) => a.name === b.name && a.damage === b.damage && a.penetration === b.penetration && (a.description || "") === (b.description || "");
-function ammoFor(from, to, ammoId) {
-  const source = from.ammunition.find((a) => a.id === ammoId);
-  if (!source) return "";
-  let found = to.ammunition.find((a) => sameAmmo(a, source));
-  if (!found) {
-    if (to.ammunition.length >= 200) throw new Error("Receiver has too many ammo types.");
-    found = { ...structuredClone(source), id: newId(), quantity: 0 };
-    to.ammunition.push(found);
-  }
-  return found.id;
-}
-var uniqueName = (taken, name) => {
-  if (!taken.has(name)) return name;
-  for (let n2 = 2; ; n2++) {
-    const next = `${name} (${n2})`;
-    if (!taken.has(next)) return next;
-  }
-};
-function dropMagazineRefs(o, id) {
-  const removed = o.inventory.magazines.find((m) => m.id === id);
-  const replacement = removed && o.inventory.magazines.find((m) => m.id !== id && m.name === removed.name && m.capacity === removed.capacity);
-  o.inventory.magazines = o.inventory.magazines.filter((m) => m.id !== id);
-  for (const w of o.weapons.ranged) if (Array.isArray(w.acceptedMagazineIds)) w.acceptedMagazineIds = [...new Set(w.acceptedMagazineIds.flatMap((m) => m === id ? replacement ? [replacement.id] : [] : [m]))];
-}
-var takeMagazine = (from, to, mag) => {
-  const copy = { ...structuredClone(mag), id: newId(), loadedAmmoId: mag.loaded ? ammoFor(from, to, mag.loadedAmmoId) : "" };
-  if (!copy.loadedAmmoId) copy.loaded = 0;
-  return copy;
-};
-function transferEntry(source, target, type, id, quantity = 1) {
-  if (!source || !target || source === target) throw new Error("Choose a different character.");
-  if (!TRANSFERABLE_TYPES.includes(type)) throw new Error("This entry cannot be transferred.");
-  const from = source.odyssey, to = target.odyssey;
-  if (from.vehicle?.enabled || to.vehicle?.enabled) throw new Error("Vehicles cannot give or receive items.");
-  quantity = Number(quantity);
-  if (!Number.isInteger(quantity) || quantity < 1) throw new Error("Quantity must be a whole number of at least 1.");
-  if (type === "item") {
-    const item = from.inventory.items.find((i) => i.id === id);
-    if (!item) throw new Error("Item no longer exists.");
-    if (item.equippedPart) throw new Error("Unequip the item before giving it away.");
-    if (quantity > item.quantity) throw new Error("Not enough units to give.");
-    if (to.inventory.items.length >= 1e3) throw new Error("Receiver inventory is full.");
-    const newItemId = newId();
-    to.inventory.items.push({ ...structuredClone(item), id: newItemId, quantity, equippedPart: "", previousArmor: 0, legacyEquipment: false });
-    item.quantity -= quantity;
-    if (!item.quantity) from.inventory.items = from.inventory.items.filter((i) => i !== item);
-    to.inventory = normalizeInventory(to.inventory, to.weapons.ranged, newItemId, to.skillLabels);
-    return { name: item.name, quantity };
-  }
-  if (type === "ammo") {
-    const ammo = from.ammunition.find((a) => a.id === id);
-    if (!ammo) throw new Error("Ammunition no longer exists.");
-    if (quantity > ammo.quantity) throw new Error("Not enough rounds in reserve.");
-    const receiverId = ammoFor(from, to, id), receiver = to.ammunition.find((a) => a.id === receiverId);
-    if (receiver.quantity + quantity > 999999) throw new Error("Receiver ammo reserve is full.");
-    receiver.quantity += quantity;
-    ammo.quantity -= quantity;
-    return { name: ammo.name, quantity };
-  }
-  if (type === "magazine") {
-    const mag = from.inventory.magazines.find((m) => m.id === id);
-    if (!mag) throw new Error("Magazine no longer exists.");
-    if (from.weapons.ranged.some((w) => w.magazineId === id)) throw new Error("Detach the magazine from its weapon first.");
-    if (to.inventory.magazines.length >= 1e3) throw new Error("Receiver magazine limit reached.");
-    to.inventory.magazines.push(takeMagazine(from, to, mag));
-    dropMagazineRefs(from, id);
-    return { name: mag.name, quantity: 1 };
-  }
-  const kind = type.slice(7), index = from.weapons[kind].findIndex((w, i) => (w.id || String(i)) === id);
-  if (index < 0) throw new Error("Weapon no longer exists.");
-  if (to.weapons[kind].length >= 20) throw new Error("Receiver weapon limit is 20 per type.");
-  const weapon = from.weapons[kind][index], copy = structuredClone(weapon);
-  copy.id = newId();
-  copy.name = uniqueName(new Set([...to.weapons.melee, ...to.weapons.ranged].map((w) => w.name)), weapon.name);
-  if (kind === "ranged") {
-    const mag = weapon.acceptsMagazines === false ? null : from.inventory.magazines.find((m) => m.id === weapon.magazineId);
-    if (mag && to.inventory.magazines.length >= 1e3) throw new Error("Receiver magazine limit reached.");
-    copy.ammoIds = [...new Set((weapon.ammoIds || []).map((a) => ammoFor(from, to, a)).filter(Boolean))];
-    copy.loadedAmmoId = weapon.loaded && weapon.loadedAmmoId ? ammoFor(from, to, weapon.loadedAmmoId) : "";
-    if (!copy.loadedAmmoId && weapon.acceptsMagazines === false) copy.loaded = 0;
-    if (weapon.acceptsMagazines !== false) {
-      const carried = mag ? takeMagazine(from, to, mag) : null;
-      if (carried) to.inventory.magazines.push(carried);
-      Object.assign(copy, { magazineId: carried?.id || "", loaded: carried?.loaded || 0, loadedAmmoId: carried?.loadedAmmoId || "" });
-      if (Array.isArray(weapon.acceptedMagazineIds)) copy.acceptedMagazineIds = carried ? [carried.id] : [];
-      if (carried?.loadedAmmoId && Array.isArray(weapon.acceptedMagazineIds)) copy.ammoIds = [carried.loadedAmmoId];
-    }
-    if (mag) dropMagazineRefs(from, mag.id);
-  }
-  to.weapons[kind].push(copy);
-  from.weapons[kind].splice(index, 1);
-  to.inventory = normalizeInventory(to.inventory, to.weapons.ranged, "", to.skillLabels);
-  return { name: weapon.name, quantity: 1 };
-}
-function orderRecipients(source, tokens) {
-  const at = (t) => t?.position || { x: 0, y: 0 }, from = at(source);
-  const distance = (t) => Math.hypot(at(t).x - from.x, at(t).y - from.y);
-  return tokens.map((token, index) => ({ token, index, distance: distance(token) })).sort((a, b) => a.distance - b.distance || a.index - b.index).map((row) => row.token);
-}
-
-// ui/descriptions.js
-var escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-var descriptionButton = (title, text2) => '<button type="button" class="cp-info" data-description-title="' + escape(title) + '" data-description-text="' + escape(text2 || "No description yet.") + '" aria-label="Description: ' + escape(title) + '" title="Show description">i</button>';
-function installDescriptions() {
-  document.addEventListener("click", (event) => {
-    const node = event.target.closest?.("[data-description-title]");
-    if (!node) return;
-    event.preventDefault();
-    event.stopPropagation();
-    const dialog = document.createElement("dialog");
-    dialog.className = "od-dialog od-description-dialog";
-    const title = document.createElement("h2"), body = document.createElement("p"), close = document.createElement("button");
-    title.textContent = node.dataset.descriptionTitle;
-    body.textContent = node.dataset.descriptionText || "No description yet.";
-    close.textContent = "Close";
-    close.type = "button";
-    close.setAttribute("aria-label", "Close description");
-    close.dataset.descriptionClose = "";
-    const finish = () => {
-      dialog.close();
-      dialog.remove();
-    };
-    close.onclick = finish;
-    dialog.addEventListener("cancel", (event2) => {
-      event2.preventDefault();
-      finish();
-    });
-    dialog.append(title, body, close);
-    document.body.append(dialog);
-    dialog.showModal();
-  });
-}
-
-// ui/characterView.js
-var esc2 = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-var bonusText = (b) => [...Object.entries(b?.attributes || {}), ...Object.entries(b?.skills || {}), ...RANGE_BANDS.filter(([key]) => b?.rangeReduction?.[key]).map(([key, label]) => [label.split(" \xB7 ")[0] + " relief", b.rangeReduction[key]])].map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(" \xB7 ");
-function attributeCards(o, fields, editable) {
-  return `<div class="cp-screen"><div class="cp-row cp-roll-options"><label>Roll modifier <input type="number" value="0" data-profile-modifier="attribute" aria-label="Characteristic roll modifier"></label></div><div class="cp-attrs">${fields.map(([k, label]) => {
-    const delta = o.modifiers?.attributes?.[k] || 0;
-    return `<div class="cp-attr-wrap"><button type="button" class="cp-attr" data-action="profile-roll-char" data-attribute="${esc2(k)}" aria-label="Roll ${esc2(label)}"><span class="cp-attr-val">${o.attributes[k] ?? 0}</span><span class="cp-attr-code">${esc2(label)}</span>${delta ? `<span class="cp-mod ${delta > 0 ? "good" : "bad"}">${delta > 0 ? "+" : ""}${delta}</span>` : ""}</button>${editable ? `<label class="cp-edit-value">Base <input type="number" min="0" max="20" value="${o.baseAttributes?.[k] ?? o.attributes[k] ?? 0}" data-action="set-odyssey-attribute" data-attribute="${esc2(k)}" aria-label="Edit ${esc2(label)}"></label>` : ""}</div>`;
-  }).join("")}</div></div>`;
-}
-function skillCards(o, groups, editable) {
-  const passives = Object.entries(ARMOR_TRAINING).filter(([k]) => Object.hasOwn(o.skills, k) && (editable || o.skills[k] === 1));
-  const skillRow = ([k, value]) => {
-    const name = o.skillLabels[k] || k, perks = o.skillPerks[k] || [], mod = o.modifiers?.skills?.[k] || 0;
-    const relief = RANGE_BANDS.filter(([band]) => o.skillRangeReduction?.[k]?.[band]).map(([band, label]) => '<span class="cp-pill">' + esc2(label.split(" \xB7 ")[0]) + " relief " + o.skillRangeReduction[k][band] + "</span>").join("");
-    return '<div class="cp-skill-wrap"><div class="cp-skill-row"><button class="cp-card cp-skill-card" type="button" data-action="profile-roll-skill" data-skill="' + esc2(k) + '" aria-label="Roll ' + esc2(name) + '"><span><b>' + esc2(name) + "</b>" + (o.skillStrengthBonuses[k] ? '<span class="cp-pill">STR</span>' : "") + relief + '</span><span class="cp-skill-level"><span class="cp-pips">' + Array.from({ length: 10 }, (_, i) => '<i class="cp-pip ' + (i < value ? "on" : "") + '"></i>').join("") + "</span><strong>" + value + "/10</strong>" + (mod ? '<span class="cp-mod ' + (mod > 0 ? "good" : "bad") + '">' + (mod > 0 ? "+" : "") + mod + "</span>" : "") + "</span></button>" + descriptionButton(name, o.skillDescriptions?.[k]) + (editable && !o.grantedSkills?.[k] ? '<button type="button" class="cp-pencil" data-od-action="edit-skill" data-skill="' + esc2(k) + '" aria-label="Edit ' + esc2(name) + '">\u270E</button>' : "") + "</div>" + (perks.length ? '<div class="cp-perks cp-perk-descriptions">' + perks.map((p) => '<span class="cp-pill">' + esc2(p) + descriptionButton(p, o.skillPerkDescriptions?.[k]?.[p]) + "</span>").join("") + "</div>" : "") + "</div>";
-  };
-  return '<div class="cp-screen"><div class="cp-row cp-roll-options"><label>Roll modifier <input type="number" value="0" data-profile-modifier="skill" aria-label="Skill roll modifier"></label><button type="button" class="secondary" data-action="profile-random-skill">d100 vs d100</button>' + (editable ? '<button type="button" class="secondary" data-od-action="add-skill">+ Skill</button>' : "") + "</div>" + groups.filter(([, entries]) => entries.length).map(([label, entries]) => '<div class="cp-section-title">' + esc2(label) + '</div><div class="cp-list">' + entries.map(skillRow).join("") + "</div>").join("") + (passives.length ? '<div class="cp-passives cp-row"><span class="cp-muted">Armor training</span>' + passives.map(([k, label]) => '<span class="cp-pill">' + esc2(label) + " " + o.skills[k] + "</span>").join("") + (editable ? '<button type="button" class="cp-pencil" data-od-action="edit-training" aria-label="Edit armor training">\u270E</button>' : "") + "</div>" : "") + "</div>";
-}
-function effectChips(o, gm) {
-  const rows2 = o.effectRows || [];
-  return `<div class="cp-row cp-effects">${rows2.map((e) => `<span class="cp-effect" title="${esc2(bonusText(e.bonuses))}"><b>${esc2(e.name)}</b> ${esc2(bonusText(e.bonuses))}${gm && !e.passive ? `<button type="button" data-od-action="remove-effect" data-id="${esc2(e.id)}" aria-label="Remove ${esc2(e.name)}">\xD7</button>` : ""}</span>`).join("")}${o.armorSummary?.total ? `<span class="cp-pill">${esc2(o.armorSummary.name)} \xB7 ${o.armorSummary.total} \xB7 ${o.armorSummary.trained ? "trained" : "untrained"}</span>` : ""}</div>`;
-}
-function inventoryView(tracker, gm, recipients = []) {
-  const o = tracker.odyssey, inv = o.inventory;
-  const edit = (type, id) => gm ? `<button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Edit item">\u270E</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Remove item">\xD7</button>` : "";
-  const canGive = recipients.length > 0;
-  const grip = (type, id) => !canGive ? "" : '<span class="od-grip" role="img" data-give-drag="' + type + '" data-id="' + esc2(id) + '" title="Drag onto a character to give" aria-label="Drag onto a character to give"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"></path></svg></span>';
-  const renderItem = (i) => {
-    const equipment = ["armor", "shield", "implant"].includes(i.kind), broken = i.kind !== "implant" && i.criticalMax > 0 && i.criticalDamage >= i.criticalMax;
-    const usable = ["consumable", "medical"].includes(i.kind), subtype = i.kind === "medical" ? "medkit" : i.subtype;
-    let controls = "";
-    if (equipment) {
-      const label = i.equippedPart ? '<span class="cp-muted">' + esc2(tracker.body[i.equippedPart]?.label || i.equippedPart) + "</span>" : "";
-      if (!gm && i.kind === "implant" && !i.playerRemovable) controls = label + '<span class="cp-pill">GM installation / removal only</span>';
-      else if (i.equippedPart) controls = label + '<button type="button" data-od-action="unequip" data-id="' + esc2(i.id) + '">Unequip</button>';
-      else {
-        const options = Object.entries(tracker.body).filter(([key, p]) => (gm || !p.hidden) && equipmentFits(i, key, p) && (i.kind === "implant" || !inv.items.some((other) => ["armor", "shield"].includes(other.kind) && other.equippedPart === key)));
-        controls = '<label>Slot <select data-equip-part="' + esc2(i.id) + '">' + options.map(([key, p]) => '<option value="' + esc2(key) + '">' + esc2(p.label || key) + "</option>").join("") + '</select></label><button type="button" data-od-action="equip" data-id="' + esc2(i.id) + '" ' + (!i.quantity || !options.length ? "disabled" : "") + ">Equip</button>";
-      }
-    } else if (usable) controls = '<button type="button" data-od-action="use-item" data-id="' + esc2(i.id) + '" ' + (!i.quantity || subtype === "grenade" ? "disabled" : "") + ">" + (subtype === "grenade" ? "Grenade \xB7 placeholder" : "Use\u2026") + "</button>";
-    return '<article class="cp-card"><div class="cp-row">' + (i.equippedPart || !i.quantity ? "" : grip("item", i.id)) + "<b>" + esc2(i.name) + '</b><span class="cp-pill">' + esc2(usable ? subtype : i.kind) + '</span><span class="cp-pill">\xD7' + i.quantity + "</span>" + (i.armor ? '<span class="cp-pill">Armor ' + i.armor + "</span>" : "") + (i.kind === "implant" && i.criticalMax ? '<span class="cp-pill">Body HP +' + i.criticalMax + "</span>" : i.criticalMax ? '<span class="cp-pill ' + (broken ? "bad" : "") + '">Durability ' + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + "</span>" : "") + (usable && i.useSkill ? '<span class="cp-pill">Use: ' + esc2(i.useSkill) + "</span>" : "") + descriptionButton(i.name, i.description) + edit("item", i.id) + "</div>" + (bonusText(i.bonuses) ? '<p class="cp-muted">' + esc2(bonusText(i.bonuses)) + "</p>" : "") + '<div class="cp-row">' + controls + "</div></article>";
-  };
-  const abilities = activeImplantAbilities(o).map(({ item, ability, key }) => '<article class="cp-card cp-row"><b>' + esc2(ability.name) + '</b><span class="cp-muted">' + esc2(item.name) + "</span>" + descriptionButton(ability.name, ability.description) + (ability.kind === "attack" ? '<span class="cp-pill">DMG ' + ability.damage + " \xB7 " + esc2(ability.skill) + '</span><button type="button" data-od-action="implant-attack" data-key="' + esc2(key) + '">Prepare attack</button>' : '<button type="button" data-od-action="activate-implant" data-id="' + esc2(item.id) + '" data-ability-id="' + esc2(ability.id) + '" ' + ((o.effects || []).some((e) => e.id === "implant-effect:" + item.id + ":" + ability.id) ? "disabled" : "") + ">Activate bonuses</button>") + "</article>").join("");
-  const equippedItems = inv.items.filter((i) => i.equippedPart).map(renderItem).join("");
-  const items = groupNamedItems(inv.items.filter((i) => !i.equippedPart)).map((rows2) => rows2.length === 1 ? renderItem(rows2[0]) : '<details class="cp-card od-named-group"><summary>' + esc2(rows2[0].name) + " \xB7 \xD7" + rows2.reduce((sum, i) => sum + i.quantity, 0) + " \xB7 " + rows2.length + " variants</summary>" + rows2.map(renderItem).join("") + "</details>").join("");
-  const ammo = o.ammunition.map((a) => `<article class="cp-card cp-row">${a.quantity ? grip("ammo", a.id) : ""}<b>${esc2(a.name)}</b><span class="cp-pill">Ammo \xD7${a.quantity}</span><span class="cp-muted">DMG ${a.damage} \xB7 AP ${a.penetration}</span>${descriptionButton(a.name, a.description)}${edit("ammo", a.id)}</article>`).join("");
-  const mags = inv.magazines.map((m) => {
-    const w = o.weapons.ranged.find((w2) => w2.magazineId === m.id), a = o.ammunition.find((a2) => a2.id === m.loadedAmmoId);
-    return `<article class="cp-card"><div class="cp-row">${w ? "" : grip("magazine", m.id)}<b>${esc2(m.name)}</b><span class="cp-pill">Magazine ${m.loaded}/${m.capacity}</span><span class="cp-muted">${esc2(a?.name || "Empty")}${w ? " \xB7 " + esc2(w.name) : ""}</span>${gm ? `<button type="button" class="secondary" data-od-action="set-mag-rounds" data-id="${esc2(m.id)}">GM \xB7 Set rounds\u2026</button>` : ""}${descriptionButton(m.name, m.description)}${edit("magazine", m.id)}</div>${gm && !w ? `<div class="cp-row"><select aria-label="Magazine ammunition" data-mag-ammo="${esc2(m.id)}">${o.ammunition.map((a2) => `<option value="${esc2(a2.id)}">${esc2(a2.name)} (${a2.quantity})</option>`).join("")}</select><button type="button" data-od-action="fill-mag" data-id="${esc2(m.id)}">Fill</button><button type="button" data-od-action="empty-mag" data-id="${esc2(m.id)}">Empty to reserve</button></div>` : ""}</article>`;
-  }).join("");
-  const weapons = ["melee", "ranged"].flatMap((kind) => o.weapons[kind].map((w, index) => {
-    let controls = "";
-    if (gm && kind === "ranged") {
-      if (w.acceptsMagazines !== false) {
-        const compatible = inv.magazines.filter((m) => m.id === w.magazineId || !o.weapons.ranged.some((x) => x.magazineId === m.id) && magazineCompatible(o, w, m));
-        controls = '<div class="cp-row"><label>Magazine<select data-weapon-mag="' + index + '"><option value="">Detached</option>' + compatible.map((m) => '<option value="' + esc2(m.id) + '" ' + (m.id === w.magazineId ? "selected" : "") + ">" + esc2(m.name) + " \xB7 " + m.loaded + "/" + m.capacity + "</option>").join("") + '</select></label><button type="button" data-od-action="mount-mag" data-index="' + index + '">Apply magazine</button></div>';
-      } else controls = '<div class="cp-row"><label>Ammo<select data-reload-kind="' + index + '">' + o.ammunition.filter((a) => w.ammoIds.includes(a.id)).map((a) => '<option value="' + esc2(a.id) + '" ' + (a.id === w.loadedAmmoId ? "selected" : "") + ">" + esc2(a.name) + " (" + a.quantity + ")</option>").join("") + '</select></label><button type="button" data-od-action="reload-weapon" data-index="' + index + '">Reload built-in magazine</button></div>';
-    }
-    return '<article class="cp-card"><div class="cp-row">' + grip("weapon-" + kind, w.id || String(index)) + "<b>" + esc2(w.name) + '</b><span class="cp-pill">' + esc2(kind === "ranged" ? weaponCategoryLabel(w.weaponCategory) : kind) + '</span><span class="cp-muted">ACC ' + w.accuracy + (kind === "melee" ? " \xB7 DMG " + w.damage : " \xB7 " + (w.acceptsMagazines === false ? "Built-in " : "Magazine ") + w.loaded + "/" + w.capacity) + "</span>" + (Object.keys(w.rangeReduction || {}).length ? '<span class="cp-muted">' + esc2(bonusText({ rangeReduction: w.rangeReduction })) + "</span>" : "") + descriptionButton(w.name, w.description) + edit("weapon-" + kind, w.id || String(index)) + "</div>" + controls + "</article>";
-  }));
-  const group = (label, html) => html ? `<div class="cp-section-title">${label}</div><div class="cp-list">${html}</div>` : "";
-  return `<div class="cp-screen">${gm ? '<div class="cp-row"><button type="button" data-od-action="add-item">+ Item</button><button type="button" data-od-action="open-item-pool">Campaign item pool</button></div>' : ""}${group("Implant abilities", abilities)}${group("Equipped", equippedItems)}${group("Items", items)}${group("Weapons", weapons.join(""))}${group("Ammunition", ammo)}${group("Magazines", mags)}${!equippedItems && !items && !ammo && !mags && !weapons.length ? '<p class="cp-muted">Inventory is empty.</p>' : ""}</div>`;
-}
-function templatesView(library, gm) {
-  if (!gm) return "";
-  return `<div class="cp-screen cp-templates"><div class="cp-section-title">Character Templates</div><p class="cp-muted">Templates are saved in this browser. Export JSON for backup, or save a library scene to your Owlbear account. Account save opens the Assets folder picker; it creates a snapshot.</p><div class="cp-row"><button type="button" data-od-action="save-template">Save character as template</button><button type="button" data-od-action="export-library">Export JSON</button><button type="button" data-od-action="import-library">Import JSON</button><button type="button" data-od-action="account-save">Save to account</button><button type="button" data-od-action="account-load">Load from account</button></div><div class="cp-list">${library.templates.map((t) => `<article class="cp-card cp-row"><b>${esc2(t.name)}</b>${gm ? `<button type="button" data-od-action="apply-template" data-id="${esc2(t.id)}">Apply to token\u2026</button>` : ""}<button type="button" class="secondary" data-od-action="rename-template" data-id="${esc2(t.id)}">Rename</button><button type="button" class="secondary" data-od-action="duplicate-template" data-id="${esc2(t.id)}">Duplicate</button><button type="button" class="danger" data-od-action="delete-template" data-id="${esc2(t.id)}">Remove</button></article>`).join("") || '<p class="cp-muted">No templates saved.</p>'}</div></div>`;
-}
-
-// ui/compactHud.js
-function compactHud({ token, tracker, floating, target, targetData, skills, weapons, draft: draft2, parts, ammunition }) {
-  return `<section class="od-hud cp-screen"><div class="cp-row"><div><span class="cp-section-title">Character</span><h3>${esc2(token.name || "Character")}</h3></div><span class="cp-pill">${Object.entries(tracker.body).filter(([k]) => !["Shield", "Special"].includes(k)).reduce((n2, [, p]) => n2 + p.current, 0)} HP</span><button type="button" data-action="${floating ? "close-character-hud" : "open-character-hud"}" class="secondary">${floating ? "Close HUD" : "Floating HUD"}</button></div><div class="od-hud-grid"><div class="cp-card"><div class="cp-section-title">Weapon & skill</div><label>Weapon<select data-hud-attack-field="weaponName">${weapons}</select></label><label>Skill<select data-hud-attack-field="skill">${skills}</select></label>${ammunition.replaceAll("data-attack-field=", "data-hud-attack-field=")}</div><div class="cp-card"><div class="cp-section-title">Target</div><div class="cp-row"><b>${esc2(target?.name || "No target selected")}</b><span data-target-distance class="od-target-distance"></span><span data-range-modifier="attack" class="od-range-readout cp-muted"></span><button type="button" data-action="pick-attack-target">Pick on map</button></div><label>Body zone<select data-hud-attack-field="targetPart">${parts.map(([key, label]) => `<option value="${esc2(key)}" ${key === draft2.targetPart ? "selected" : ""}>${esc2(label)}</option>`).join("")}</select></label><p class="cp-muted">${targetData ? "Target selected \xB7 V1 armor, Parry and damage rules" : "Select a visible target to attack."}</p></div><div class="cp-card"><div class="cp-section-title">Action</div><label>Attack bonus<input type="number" value="${Number(draft2.attackBonuses) || 0}" data-hud-attack-field="attackBonuses"></label><label>Attack penalty<input type="number" value="${Number(draft2.attackPenalties) || 0}" data-hud-attack-field="attackPenalties"></label><button type="button" data-action="perform-attack" ${!target ? "disabled" : ""}>Attack</button></div></div><p class="cp-muted" role="status">${esc2(tracker.lastRoll?.summary || "No rolls yet.")}</p></section>`;
-}
-
-// itemPool.js
-var ITEM_POOL_PREFIX = "com.codex.body-hp/item-pool/";
-var ITEM_POOL_FORMAT = "odyssey-item-pool";
-var TYPES = /* @__PURE__ */ new Set(["item", "ammo", "magazine", "weapon-melee", "weapon-ranged"]);
-var stable2 = (value) => Array.isArray(value) ? value.map(stable2) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, stable2(value[key])])) : value;
-var blueprintText = (blueprint) => JSON.stringify(stable2(blueprint));
-var ammoDefinition = (a) => ({ name: a.name, damage: a.damage, penetration: a.penetration });
-var sameAmmo2 = (a, b) => a.name === b.name && a.damage === b.damage && a.penetration === b.penetration;
-var sameMagazine = (a, b) => a.name === b.name && a.capacity === b.capacity;
-function uniqueDefinitions(rows2, project) {
-  return [...new Map(rows2.map((row) => {
-    const value = project(row);
-    return [blueprintText(value), value];
-  })).entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value);
-}
-function captureBlueprint(tracker, type, id) {
-  const o = tracker.odyssey, entry = findInventoryEntry(tracker, type, id);
-  if (!entry) throw new Error("Item no longer exists.");
-  let values;
-  const dependencies = { ammunition: [], magazines: [] };
-  if (type === "ammo") values = { kind: "ammo", ...ammoDefinition(entry), quantity: 1 };
-  else if (type === "magazine") values = { kind: "magazine", name: entry.name, quantity: 1, capacity: entry.capacity, loaded: 0, loadedAmmoId: "" };
-  else if (type.startsWith("weapon-")) {
-    const kind = type.slice(7);
-    values = { kind: "weapon", weaponKind: kind, name: entry.name, accuracy: entry.accuracy, damage: entry.damage, ...kind === "ranged" && entry.weaponCategory ? { weaponCategory: entry.weaponCategory } : {}, ...kind === "ranged" && Object.values(entry.rangeReduction || {}).some(Boolean) ? { rangeReduction: structuredClone(entry.rangeReduction) } : {} };
-    if (kind === "ranged") {
-      values.acceptsMagazines = entry.acceptsMagazines !== false;
-      values.loaded = 0;
-      values.loadedAmmoId = "";
-      values.magazineId = "";
-      if (values.acceptsMagazines) {
-        let magazines = o.inventory.magazines.filter((m) => m.id === entry.magazineId || magazineCompatible(o, entry, m));
-        if (!magazines.length && entry.capacity) magazines = [{ name: entry.name + " magazine", capacity: entry.capacity }];
-        dependencies.magazines = uniqueDefinitions(magazines, (m) => ({ name: m.name, capacity: m.capacity })).map((m, index) => ({ id: "mag-" + index, ...m }));
-        values.acceptedMagazineIds = dependencies.magazines.map((m) => m.id);
-      } else {
-        dependencies.ammunition = uniqueDefinitions(o.ammunition.filter((a) => entry.ammoIds.includes(a.id)), ammoDefinition).map((a, index) => ({ id: "ammo-" + index, ...a }));
-        values.capacity = entry.capacity;
-        values.ammoIds = dependencies.ammunition.map((a) => a.id);
-      }
-    }
-  } else {
-    values = {};
-    for (const key of ["kind", "name", "description", "armor", "criticalMax", "playerRemovable", "slots", "subtype", "healCritical", "abilities", "bonuses"]) if (entry[key] !== void 0) values[key] = structuredClone(entry[key]);
-    values.quantity = 1;
-    values.criticalDamage = 0;
-    values.slots ?? (values.slots = [entry.slot || "any"]);
-    if (values.bonuses) {
-      const skills = {};
-      for (const [key, value] of Object.entries(values.bonuses.skills || {})) {
-        const label = o.skillLabels[key] || key;
-        skills[label] = (skills[label] || 0) + value;
-      }
-      values.bonuses.skills = skills;
-      if (values.bonuses.skillCategories) {
-        values.bonuses.skillCategories = Object.fromEntries(Object.entries(values.bonuses.skillCategories).map(([key, value]) => [o.skillLabels[key] || key, value]));
-      }
-    }
-    if (values.abilities) values.abilities = values.abilities.map((ability, index) => ({ ...ability, id: "ability-" + index, ...ability.skill ? { skill: o.skillLabels[ability.skill] || ability.skill } : {}, ...ability.bonuses ? { bonuses: { ...ability.bonuses, skills: Object.fromEntries(Object.entries(ability.bonuses.skills || {}).map(([key, value]) => [o.skillLabels[key] || key, value])) } } : {} }));
-  }
-  if (entry.useSkill) values.useSkill = String(o.skillLabels[entry.useSkill] || entry.useSkill).trim().slice(0, 80);
-  if (entry.description) values.description = String(entry.description).slice(0, 2e3);
-  return { format: "odyssey-item-blueprint", version: 1, type, values, dependencies };
-}
-function validateBlueprint(raw) {
-  if (raw?.format !== "odyssey-item-blueprint" || raw.version !== 1 || !TYPES.has(raw.type) || !raw.values || typeof raw.values.name !== "string" || !raw.values.name.trim() || raw.values.name.length > 120) throw new Error("Invalid item pool definition.");
-  if (!["item", "consumable", "medical", "tool", "resource", "armor", "shield", "implant", "ammo", "magazine", "weapon"].includes(raw.values.kind)) throw new Error("Invalid item type.");
-  const expected = raw.type.startsWith("weapon-") ? "weapon" : raw.type === "item" ? null : raw.type;
-  if (raw.type === "item" && ["weapon", "ammo", "magazine"].includes(raw.values.kind)) throw new Error("Item type does not match its definition.");
-  if (expected && raw.values.kind !== expected) throw new Error("Item type does not match its definition.");
-  for (const key of ["ammunition", "magazines"]) if (!Array.isArray(raw.dependencies?.[key]) || raw.dependencies[key].length > 200 || raw.dependencies[key].some((d) => !d || typeof d.id !== "string" || typeof d.name !== "string")) throw new Error("Invalid item dependencies.");
-  if (blueprintText(raw).length > 2e5) throw new Error("Item definition is too large.");
-  return structuredClone(raw);
-}
-async function blueprintId(blueprint) {
-  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(blueprintText(blueprint)));
-  return [...new Uint8Array(hash)].map((n2) => n2.toString(16).padStart(2, "0")).join("");
-}
-function poolEntries(metadata) {
-  const entries = [];
-  let errors2 = 0;
-  for (const [key, value] of Object.entries(metadata || {})) if (key.startsWith(ITEM_POOL_PREFIX) && value && !value.deleted) {
-    try {
-      entries.push({ id: key.slice(ITEM_POOL_PREFIX.length), blueprint: validateBlueprint(value.blueprint) });
-    } catch {
-      errors2++;
-    }
-  }
-  return { entries: entries.sort((a, b) => a.blueprint.values.name.localeCompare(b.blueprint.values.name)), errors: errors2 };
-}
-function parsePoolJSON(raw) {
-  if (raw?.format !== ITEM_POOL_FORMAT || raw.version !== 1 || !Array.isArray(raw.entries) || raw.entries.length > 2e3) throw new Error("Choose an Odyssey item pool JSON (version 1).");
-  return raw.entries.map(validateBlueprint);
-}
-function exportPool(entries) {
-  return { format: ITEM_POOL_FORMAT, version: 1, entries: entries.map((e) => e.blueprint) };
-}
-function copyBlueprint(tracker, raw, quantity = 1, id = newId()) {
-  const blueprint = validateBlueprint(raw), o = tracker.odyssey, values = structuredClone(blueprint.values), ammoIds = /* @__PURE__ */ new Map(), magazineIds = /* @__PURE__ */ new Map();
-  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999999) throw new Error("Invalid item quantity.");
-  for (const [index, definition] of blueprint.dependencies.ammunition.entries()) {
-    let ammo = o.ammunition.find((a) => sameAmmo2(a, definition));
-    if (!ammo) {
-      if (o.ammunition.length >= 200) throw new Error("Ammunition type limit reached.");
-      ammo = { ...definition, id: id + "-ammo-" + index, quantity: 0 };
-      o.ammunition.push(ammo);
-    }
-    ammoIds.set(definition.id, ammo.id);
-  }
-  for (const [index, definition] of blueprint.dependencies.magazines.entries()) {
-    let matches = o.inventory.magazines.filter((m) => sameMagazine(m, definition));
-    if (!matches.length) {
-      const magazine = { id: id + "-mag-" + index, name: definition.name, capacity: definition.capacity, loaded: 0, loadedAmmoId: "" };
-      if (o.inventory.magazines.length >= 1e3) throw new Error("Magazine inventory is full.");
-      o.inventory.magazines.push(magazine);
-      matches = [magazine];
-    }
-    magazineIds.set(definition.id, matches.map((m) => m.id));
-  }
-  values.equippedPart = "";
-  values.previousArmor = 0;
-  values.legacyEquipment = false;
-  values.criticalDamage = 0;
-  if (blueprint.type.startsWith("weapon-")) values.weaponKind = blueprint.type.slice(7);
-  if (blueprint.type === "magazine" || blueprint.type.startsWith("weapon-")) {
-    values.loaded = 0;
-    values.loadedAmmoId = "";
-    values.magazineId = "";
-  }
-  if (values.ammoIds) values.ammoIds = values.ammoIds.map((key) => ammoIds.get(key)).filter(Boolean);
-  if (values.acceptedMagazineIds) values.acceptedMagazineIds = values.acceptedMagazineIds.flatMap((key) => magazineIds.get(key) || []);
-  if (values.bonuses?.skills) {
-    const skills = {};
-    for (const [label, value] of Object.entries(values.bonuses.skills)) {
-      const key = Object.keys(o.skills).find((key2) => key2.toLowerCase() === label.toLowerCase() || (o.skillLabels[key2] || key2).toLowerCase() === label.toLowerCase()) || label;
-      skills[key] = (skills[key] || 0) + value;
-    }
-    const categories = {};
-    for (const [label, value] of Object.entries(values.bonuses.skillCategories || {})) {
-      const key = Object.keys(o.skills).find((key2) => key2.toLowerCase() === label.toLowerCase() || (o.skillLabels[key2] || key2).toLowerCase() === label.toLowerCase()) || label;
-      categories[key] = value;
-    }
-    if (Object.keys(categories).length) values.bonuses.skillCategories = categories;
-    values.bonuses.skills = skills;
-  }
-  if (blueprint.type === "ammo") {
-    const existing = o.ammunition.find((a) => sameAmmo2(a, values));
-    if (existing) {
-      if (existing.quantity + quantity > 999999) throw new Error("Ammo reserve is full.");
-      existing.quantity += quantity;
-      return existing.id;
-    }
-  }
-  if (blueprint.type.startsWith("weapon-")) {
-    if (quantity > 20) throw new Error("Weapon limit is 20 per type.");
-    for (let i = 0; i < quantity; i++) {
-      const base = values.name;
-      let name = base, suffix = 2;
-      while ([...o.weapons.melee, ...o.weapons.ranged].some((w) => w.name === name)) name = base + " (" + suffix++ + ")";
-      saveInventoryEntry(tracker, null, { ...values, name, quantity: 1 }, i ? id + "-copy-" + i : id);
-    }
-  } else saveInventoryEntry(tracker, null, { ...values, quantity }, id);
-  return id;
-}
-var ITEM_POOL_ASSET_KEY = "com.codex.body-hp/item-pool-library";
-function poolFromScenes(scenes) {
-  const entries = /* @__PURE__ */ new Map();
-  let found = false;
-  for (const scene of scenes || []) for (const item of scene.items || []) {
-    const payload = item.metadata?.[ITEM_POOL_ASSET_KEY];
-    if (!payload) continue;
-    found = true;
-    for (const blueprint of parsePoolJSON(payload)) entries.set(blueprintText(blueprint), blueprint);
-  }
-  if (!found) throw Error("Selected scenes contain no Odyssey item pool library.");
-  if (entries.size > 2e3) throw Error("Item pool library exceeds 2000 definitions.");
-  const result = [...entries.values()];
-  if (new TextEncoder().encode(JSON.stringify(result)).length > 4 * 1024 * 1024) throw Error("Item pool library exceeds 4 MB.");
-  return result;
-}
-
-// campaignPoolStore.js
-var ITEM_POOL_CACHE_PREFIX = "odyssey.item-pool.v2:";
-var timestamp = (row) => Number.isFinite(row?.updatedAt) ? row.updatedAt : 0;
-function poolRecordWins(incoming, current2) {
-  if (!current2) return true;
-  const delta = timestamp(incoming) - timestamp(current2);
-  if (delta) return delta > 0;
-  return incoming.deleted === true && current2.deleted !== true;
-}
-function mergePoolRecords(current2, ...sources) {
-  const result = { ...current2 };
-  for (const source of sources) for (const [key, row] of Object.entries(source || {})) {
-    if (!key.startsWith(ITEM_POOL_PREFIX) || !row || typeof row !== "object") continue;
-    if (row.deleted !== true) {
-      try {
-        validateBlueprint(row.blueprint);
-      } catch {
-        continue;
-      }
-    }
-    if (poolRecordWins(row, result[key])) result[key] = structuredClone(row);
-  }
-  return result;
-}
-function createCampaignPoolStore({ room, scene, storage, roomId, requireGM, canSync, onChange }) {
-  const cacheKey = ITEM_POOL_CACHE_PREFIX + roomId, warnings = /* @__PURE__ */ new Map();
-  let records = {}, clock = 0, lastNotice = "", readRequest = 0, sceneRevision = 0;
-  const warn = (key, message) => message ? warnings.set(key, message) : warnings.delete(key);
-  let backupReadable = true;
-  try {
-    const raw = storage.getItem(cacheKey);
-    if (raw) {
-      const cache = JSON.parse(raw);
-      if (cache?.version !== 2 || !cache.records || typeof cache.records !== "object") throw Error("Invalid item pool backup.");
-      records = mergePoolRecords({}, cache.records);
-    }
-  } catch {
-    backupReadable = false;
-    warn("backup", "Browser item-pool backup could not be read; the saved copy has been kept.");
-  }
-  const backup = () => {
-    if (!backupReadable) return;
-    try {
-      const json = JSON.stringify({ version: 2, records });
-      if (new TextEncoder().encode(json).length > 4 * 1024 * 1024) throw Error("Item pool backup exceeds 4 MB.");
-      storage.setItem(cacheKey, json);
-      warn("backup", "");
-    } catch (e) {
-      warn("backup", "Browser backup failed: " + e.message + " Export JSON to keep a copy.");
-    }
-  };
-  const notify = () => {
-    const warning = [...warnings.values()].join(" "), signature = blueprintText(records) + "|" + warning;
-    if (signature !== lastNotice) {
-      lastNotice = signature;
-      onChange(structuredClone(records), warning);
-    }
-  };
-  const merge = (metadata) => {
-    records = mergePoolRecords(records, metadata);
-    for (const row of Object.values(records)) clock = Math.max(clock, timestamp(row));
-    backup();
-    notify();
-  };
-  room.onMetadataChange((metadata) => merge(metadata));
-  scene.onMetadataChange((metadata) => {
-    sceneRevision++;
-    merge(metadata);
-  });
-  let syncQueue = Promise.resolve();
-  const persist = () => {
-    const task = syncQueue.catch(() => {
-    }).then(async () => {
-      await requireGM();
-      const metadata = await scene.getMetadata(), patch = {};
-      merge(metadata);
-      for (const [key, row] of Object.entries(records)) if (poolRecordWins(row, metadata[key])) patch[key] = row;
-      if (Object.keys(patch).length) await scene.setMetadata(patch);
-      warn("sharing", "");
-      notify();
-    });
-    syncQueue = task;
-    return task;
-  };
-  async function read() {
-    const request = ++readRequest, before = sceneRevision;
-    const results = await Promise.allSettled([room.getMetadata(), scene.getMetadata()]);
-    if (request !== readRequest) return structuredClone(records);
-    if (results[0].status === "fulfilled") {
-      merge(results[0].value);
-      warn("room", "");
-    } else warn("room", "Legacy room pool could not be read: " + results[0].reason?.message);
-    if (results[1].status === "fulfilled") {
-      if (before === sceneRevision) merge(results[1].value);
-      warn("scene", "");
-    } else warn("scene", "Scene item pool could not be read: " + results[1].reason?.message);
-    if (canSync()) {
-      try {
-        await persist();
-      } catch (e) {
-        warn("sharing", "Pool sharing failed: " + e.message + " Available items are retained in this browser.");
-      }
-    }
-    backup();
-    notify();
-    return structuredClone(records);
-  }
-  scene.onReadyChange((ready) => {
-    if (ready) void read();
-  });
-  return {
-    read,
-    async write(patch) {
-      await requireGM();
-      const next = {};
-      for (const [key, row] of Object.entries(patch)) {
-        if (!key.startsWith(ITEM_POOL_PREFIX)) throw Error("Invalid pool metadata key.");
-        if (row.deleted !== true) validateBlueprint(row.blueprint);
-        next[key] = { ...structuredClone(row), updatedAt: clock = Math.max(Date.now(), clock + 1) };
-      }
-      merge(next);
-      try {
-        await persist();
-      } catch (e) {
-        warn("sharing", "Pool sharing failed: " + e.message + " Available items are retained in this browser.");
-        notify();
-        throw e;
-      }
-    },
-    refreshBackup: () => {
-      backup();
-      notify();
-    },
-    metadata: () => structuredClone(records)
-  };
-}
-
-// poolCategories.js
-var ARMOR_POOL_TIERS = ["Light Armor", "Medium Armor", "Heavy Armor", "Superheavy Armor", "Outside listed ranges"];
-var SLOTS = { Torso: ["Torso", true], torso: ["Torso", true], Head: ["Head", false], head: ["Head", false], "L.Arm": ["Left Arm", false], "left-arm": ["Left Arm", false], "R.Arm": ["Right Arm", false], "right-arm": ["Right Arm", false], "L.Leg": ["Left Leg", false], "left-leg": ["Left Leg", false], "R.Leg": ["Right Leg", false], "right-leg": ["Right Leg", false], Shield: ["Shield", false], Special: ["Special", false], other: ["Other parts", false] };
-function armorPoolTier(armor, torso = false) {
-  const limits = torso ? [20, 40, 60, 100] : [10, 20, 40, 60];
-  const index = limits.findIndex((max) => Number(armor || 0) <= max);
-  return ARMOR_POOL_TIERS[index < 0 ? 4 : index];
-}
-function poolCategoryPaths(blueprint) {
-  const v = blueprint.values;
-  if (v.kind === "armor" || v.kind === "shield" || v.kind === "implant") {
-    let slots = Array.isArray(v.slots) ? v.slots : [v.slot || "any"];
-    if (slots.includes("any")) slots = ["Torso", "Head", "L.Arm", "R.Arm", "L.Leg", "R.Leg", "other"];
-    const parts = [...new Map(slots.map((key) => {
-      const value = SLOTS[key] || [key, false];
-      return [value[0], value];
-    })).values()];
-    return parts.map(([label, torso]) => v.kind === "implant" ? ["Implants", label] : ["Armor", armorPoolTier(v.armor, torso), label]);
-  }
-  if (v.kind === "consumable" || v.kind === "medical") return [["Usables", { grenade: "Grenades", medkit: "Medkits", repairkit: "Repair kits", stim: "Stims" }[v.subtype] || "Other usables"]];
-  if (v.kind === "weapon") return [v.weaponKind === "ranged" ? ["Weapons", "Ranged", weaponCategoryLabel(v.weaponCategory)] : ["Weapons", "Melee"]];
-  return [[{ ammo: "Ammunition", magazine: "Magazines", resource: "Resources", tool: "Tools" }[v.kind] || "Other items"]];
-}
-function groupPoolEntries(entries) {
-  const root = { children: /* @__PURE__ */ new Map(), entries: /* @__PURE__ */ new Map() };
-  for (const entry of entries) for (const path of poolCategoryPaths(entry.blueprint)) {
-    let node = root;
-    for (const label of path) {
-      if (!node.children.has(label)) node.children.set(label, { label, children: /* @__PURE__ */ new Map(), entries: /* @__PURE__ */ new Map(), all: /* @__PURE__ */ new Set() });
-      node = node.children.get(label);
-      node.all.add(entry.id);
-    }
-    node.entries.set(entry.id, entry);
-  }
-  const order = ["Usables", "Resources", "Ammunition", "Magazines", "Weapons", "Armor", "Implants", "Tools", "Other items", ...ARMOR_POOL_TIERS, "Torso", "Head", "Left Arm", "Right Arm", "Left Leg", "Right Leg", "Shield", "Special", "Other parts"];
-  const result = (node) => [...node.children.values()].sort((a, b) => {
-    const ai = order.indexOf(a.label), bi = order.indexOf(b.label);
-    return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi) || a.label.localeCompare(b.label);
-  }).map((child) => ({ label: child.label, count: child.all.size, entries: [...child.entries.values()], children: result(child) }));
-  return result(root);
-}
-
-// ui/itemPoolView.js
-function showItemPool({ getCatalog, character, onGive, onDelete, onExport, onImport, onRefresh, onAccountSave, onAccountLoad }) {
-  const dialog = document.createElement("dialog");
-  dialog.className = "od-dialog od-pool-dialog";
-  dialog.innerHTML = '<div class="cp-row"><h2>Campaign item pool</h2><button type="button" data-pool-close aria-label="Close item pool">\xD7</button></div><p>Give reusable items to ' + esc2(character) + '. The pool is shared in this scene and backed up in this browser for this room. Open the extension after changing scenes to restore the pool. Copied equipment is unequipped; magazines are empty.</p><div class="cp-row"><input type="search" data-pool-search placeholder="Search items" aria-label="Search item pool"><button type="button" data-pool-refresh title="Refresh item pool" aria-label="Refresh item pool">\u21BB</button><button type="button" data-pool-export>Export item pool</button><button type="button" data-pool-import>Import item pool</button><button type="button" data-pool-account-save title="Save item pool to account" aria-label="Save item pool to account">Save to account</button><button type="button" data-pool-account-load title="Load item pool from account" aria-label="Load item pool from account">Load from account</button></div><div class="cp-row"><button type="button" data-pool-expand title="Expand categories" aria-label="Expand categories">\u25BE</button><button type="button" data-pool-collapse title="Collapse categories" aria-label="Collapse categories">\u25B8</button></div><p data-pool-warning class="cp-banner err" role="alert" hidden></p><p data-pool-status role="status"></p><div class="cp-list" data-pool-list></div>';
-  document.body.append(dialog);
-  let busy = false;
-  const expanded = /* @__PURE__ */ new Map();
-  const message = dialog.querySelector("[data-pool-status]");
-  const refresh = () => {
-    const catalog = getCatalog(), search = dialog.querySelector("[data-pool-search]").value.trim().toLowerCase();
-    const warning = dialog.querySelector("[data-pool-warning]");
-    warning.hidden = !catalog.warning;
-    warning.textContent = catalog.warning || "";
-    const list = dialog.querySelector("[data-pool-list]");
-    for (const details2 of list.querySelectorAll("details[data-pool-category]")) expanded.set(details2.dataset.poolCategory, details2.open);
-    const row = (e) => {
-      const b = e.blueprint, v = b.values;
-      return '<article class="cp-card cp-row"><b>' + esc2(v.name) + '</b><span class="cp-pill">' + esc2(v.kind) + '</span><span class="cp-muted">' + esc2([v.armor ? "Armor " + v.armor : "", v.criticalMax ? "HP " + v.criticalMax : "", v.capacity ? "Capacity " + v.capacity : "", v.damage ? "DMG " + v.damage : "", v.useSkill ? "Use: " + v.useSkill : ""].filter(Boolean).join(" \xB7 ")) + "</span>" + descriptionButton(v.name, v.description) + '<button type="button" data-pool-give="' + esc2(e.id) + '" ' + (busy ? "disabled" : "") + '>Give item</button><button type="button" data-pool-delete="' + esc2(e.id) + '" class="danger" aria-label="Remove definition from pool" ' + (busy ? "disabled" : "") + ">\xD7</button></article>";
-    };
-    const rows2 = (entries) => groupNamedItems(entries, (e) => ({ ...e.blueprint.values, kind: e.blueprint.type === "item" ? e.blueprint.values.kind : e.id })).map((group) => group.length === 1 ? row(group[0]) : '<details class="cp-card od-named-group"><summary>' + esc2(group[0].blueprint.values.name) + " \xB7 " + group.length + " variants</summary>" + group.map(row).join("") + "</details>").join("");
-    if (search) {
-      const words = search.split(/\s+/);
-      const matches = catalog.entries.filter((e) => {
-        const text2 = [e.blueprint.values.name, e.blueprint.values.kind, e.blueprint.values.description || "", ...poolCategoryPaths(e.blueprint).flat()].join(" ").toLowerCase();
-        return words.every((word) => text2.includes(word));
-      });
-      list.innerHTML = rows2(matches) || '<p class="cp-muted">No matching items.</p>';
-    } else {
-      const group = (node, path = [], level = 0) => {
-        const key = JSON.stringify([...path, node.label]), open = expanded.get(key) ?? level === 0;
-        return '<details class="od-pool-category" data-pool-category="' + esc2(key) + '" ' + (open ? "open" : "") + "><summary>" + esc2(node.label) + ' <span class="cp-pill">' + node.count + '</span></summary><div class="od-pool-category-body">' + rows2(node.entries) + node.children.map((child) => group(child, [...path, node.label], level + 1)).join("") + "</div></details>";
-      };
-      list.innerHTML = groupPoolEntries(catalog.entries).map((node) => group(node)).join("") || '<p class="cp-muted">The campaign item pool is empty.</p>';
-    }
-    if (catalog.errors) message.textContent = "Some catalog entries could not be read. Export a backup before importing changes.";
-  };
-  const run = async (fn) => {
-    if (busy) return;
-    busy = true;
-    refresh();
-    try {
-      const result = await fn();
-      if (result !== false) message.textContent = result?.message || "Saved.";
-    } catch (e) {
-      message.textContent = e.message;
-    } finally {
-      busy = false;
-      refresh();
-    }
-  };
-  dialog.querySelector("[data-pool-search]").oninput = refresh;
-  dialog.addEventListener("toggle", (event) => {
-    if (event.target instanceof HTMLDetailsElement && event.target.isConnected && event.target.dataset.poolCategory) expanded.set(event.target.dataset.poolCategory, event.target.open);
-  }, true);
-  dialog.addEventListener("click", (event) => {
-    const node = event.target.closest("button");
-    if (!node) return;
-    if (node.hasAttribute("data-pool-expand") || node.hasAttribute("data-pool-collapse")) {
-      const open = node.hasAttribute("data-pool-expand");
-      for (const details2 of dialog.querySelectorAll("details[data-pool-category]")) {
-        details2.open = open;
-        expanded.set(details2.dataset.poolCategory, open);
-      }
-    }
-    if (node.dataset.poolGive) void run(() => onGive(node.dataset.poolGive));
-    if (node.dataset.poolDelete) void run(() => onDelete(node.dataset.poolDelete));
-    if (node.hasAttribute("data-pool-account-save") && onAccountSave) void run(onAccountSave);
-    if (node.hasAttribute("data-pool-account-load") && onAccountLoad) void run(onAccountLoad);
-    if (node.hasAttribute("data-pool-refresh") && onRefresh) void run(onRefresh);
-    if (node.hasAttribute("data-pool-export")) void run(onExport);
-    if (node.hasAttribute("data-pool-import")) void run(onImport);
-  });
-  let finish;
-  const closed = new Promise((resolve) => finish = resolve);
-  const close = () => {
-    if (busy) return;
-    dialog.close();
-    dialog.remove();
-    finish();
-  };
-  dialog.querySelector("[data-pool-close]").onclick = close;
-  dialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    close();
-  });
-  refresh();
-  dialog.showModal();
-  return { closed, refresh };
-}
-
-// ui/itemEditor.js
-var ITEM_TYPES = [["consumable", "Usable"], ["resource", "Resource"], ["ammo", "Ammunition"], ["magazine", "Magazine"], ["weapon", "Weapon"], ["armor", "Armor"], ["shield", "Shield"], ["implant", "Implant"]];
-function itemEditor({ existing = {}, type = "resource", skills = [], parts = [], ammunition = [], magazines = [] }) {
-  const dialog = document.createElement("dialog");
-  dialog.className = "od-dialog od-item-editor";
-  const field = (name, label, value = "", inputType = "text", max = 999) => `<label>${esc2(label)}<input name="${name}" type="${inputType}" value="${esc2(value)}" ${inputType === "number" ? `min="${["damage", "accuracy", "penetration", "abilityAccuracy"].includes(name) || name.startsWith("abilityAttr:") || name === "abilityBonusValue" ? -999 : 0}" max="${max}" step="1"` : 'maxlength="120"'}></label>`;
-  const select = (name, label, options, value) => `<label>${esc2(label)}<select name="${name}">${options.map(([k, l]) => `<option value="${esc2(k)}" ${k === value ? "selected" : ""}>${esc2(l)}</option>`).join("")}</select></label>`;
-  const checkbox = (name, label, checked) => `<label class="od-check"><input name="${name}" type="checkbox" ${checked ? "checked" : ""}>${esc2(label)}</label>`;
-  const values = { ...existing, kind: type, acceptsMagazines: existing.acceptsMagazines !== false };
-  values.slots ?? (values.slots = [existing.slot || "any"]);
-  values.acceptedMagazineIds ?? (values.acceptedMagazineIds = existing.id ? magazines.filter((m) => m.id === existing.magazineId || m.capacity === existing.capacity && (!m.loaded || (existing.ammoIds || []).includes(m.loadedAmmoId))).map((m) => m.id) : []);
-  const magazineChoices = [...new Map(magazines.map((m) => [JSON.stringify([m.name, m.capacity]), m])).values()];
-  const skillChoices = [...skills];
-  const findSkill = (rows2, name) => rows2.find(([key, label]) => [key, label].some((v) => String(v).trim().toLowerCase() === String(name).trim().toLowerCase()));
-  const ownSkill = (name) => findSkill(skills, name);
-  if (values.bonuses) {
-    values.bonuses = structuredClone(values.bonuses);
-    const merged = {}, categories = {};
-    for (const [key, value] of Object.entries(values.bonuses.skills || {})) {
-      const own = ownSkill(key), canonical = own?.[0] || key;
-      merged[canonical] = (merged[canonical] || 0) + value;
-      const category = own?.[2] || values.bonuses.skillCategories?.[key];
-      if (["combat", "applied"].includes(category)) categories[canonical] = category;
-    }
-    values.bonuses.skills = merged;
-    values.bonuses.skillCategories = categories;
-  }
-  for (const key of Object.keys(values.bonuses?.skills || {})) if (!skillChoices.some(([k]) => k === key)) skillChoices.push([key, key]);
-  dialog.innerHTML = `<form><h2>${existing.id ? "Edit item" : "New item"}</h2>${select("kind", "Type", ITEM_TYPES, type)}${field("name", "Name", existing.name || "")}${field("quantity", "Quantity / ammo reserve", existing.quantity ?? 1, "number", 999999)}<div data-type-fields></div><label>Description<textarea name="description" maxlength="2000">${esc2(existing.description || "")}</textarea></label><div class="cp-row"><button type="button" data-cancel>Cancel</button><button type="submit">Save</button></div></form>`;
-  const form = dialog.querySelector("form"), host = dialog.querySelector("[data-type-fields]");
-  const rangeEditor = (prefix, value = {}) => `<fieldset class="od-range-reduction"><legend>Range penalty reduction \xB7 per band</legend>${RANGE_BANDS.map(([key, label]) => field(prefix + key, label, value[key] || 0, "number")).join("")}</fieldset>`;
-  function bonusEditor(bonuses = {}, allowSkills = true, allowRange = true) {
-    const assigned = Object.entries(bonuses.skills || {}), available = skillChoices.filter(([key]) => !assigned.some(([assignedKey]) => key === assignedKey));
-    const rows2 = assigned.map(([key, value]) => {
-      const own = ownSkill(key), label = own?.[1] || skillChoices.find(([k]) => k === key)?.[1] || key;
-      const category = own ? ["combat", "applied"].includes(own[2]) ? '<input type="hidden" name="skillCategory:' + esc2(key) + '" value="' + esc2(own[2]) + '">' : "" : select("skillCategory:" + key, "Category", [["combat", "Combat"], ["applied", "Applied"]], bonuses.skillCategories?.[key] || "applied");
-      return '<div class="od-bonus-skill-row">' + field("skill:" + key, label + " \xB7 level bonus", value, "number") + category + '<button type="button" data-remove-bonus-skill="' + esc2(key) + '" aria-label="Remove ' + esc2(label) + ' bonus" title="Remove skill bonus">\xD7</button></div>';
-    }).join("");
-    const picker = '<div class="od-bonus-skill-picker">' + select("bonusSkillChoice", "Skill", [["", "Choose skill"], ...available.map(([key, label]) => [key, label])], "") + field("bonusSkillValue", "Level bonus", 1, "number", 10) + '<button type="button" data-add-existing-bonus-skill title="Add selected skill bonus">+ Skill bonus</button></div>';
-    return '<fieldset class="od-bonuses"><legend>Passive bonuses</legend>' + (allowRange ? rangeEditor("bonusRange:", bonuses.rangeReduction) : "") + ATTRIBUTES.map((k) => field("attr:" + k, k, bonuses.attributes?.[k] || 0, "number")).join("") + (allowSkills ? '<div class="od-bonus-skills">' + rows2 + picker + '<details class="od-new-bonus-skill"><summary>New skill</summary><div class="od-bonus-new-fields">' + field("newBonusSkillName", "New skill name") + field("newBonusSkillValue", "Level bonus", 1, "number", 10) + select("newBonusSkillCategory", "Category", [["combat", "Combat"], ["applied", "Applied"]], "applied") + '<button type="button" data-add-bonus-skill title="Add new skill bonus">+ Skill bonus</button></div></details></div>' : "") + "</fieldset>";
-  }
-  const abilityDrafts = new Map((existing.abilities || []).map((a) => [a.id, structuredClone(a)]));
-  function abilityBonusSkill(key = "", value = 0) {
-    return '<div class="cp-row od-ability-bonus-skill">' + field("abilityBonusSkill", "Skill name", key) + field("abilityBonusValue", "Level bonus", value, "number", 10) + '<button type="button" data-remove-ability-bonus aria-label="Remove skill bonus">\xD7</button></div>';
-  }
-  function abilityRow(a = {}) {
-    const kind = a.kind || "skill";
-    return '<fieldset class="od-ability-row" data-ability-id="' + esc2(a.id || crypto.randomUUID()) + '">' + field("abilityName", "Ability", a.name || "") + select("abilityKind", "Ability type", [["skill", "Granted skill"], ["bonus", "Activate bonuses"], ["attack", "Attack"]], kind) + (kind === "skill" ? field("abilityLevel", "Level", a.level || 0, "number", 10) : kind === "attack" ? field("abilityDamage", "Damage", a.damage || 0, "number") + field("abilityAccuracy", "Accuracy", a.accuracy || 0, "number") + field("abilitySkill", "Attack skill", a.skill || "") : ATTRIBUTES.map((k) => field("abilityAttr:" + k, k, a.bonuses?.attributes?.[k] || 0, "number")).join("") + "<div data-ability-bonus-skills>" + Object.entries(a.bonuses?.skills || {}).map(([k, v]) => abilityBonusSkill(k, v)).join("") + '</div><button type="button" data-add-ability-bonus>Add skill bonus</button>') + field("abilityDescription", "Description", a.description || "") + '<button type="button" data-remove-ability aria-label="Remove ability">\xD7</button></fieldset>';
-  }
-  function readAbilityRow(row) {
-    const previous = abilityDrafts.get(row.dataset.abilityId) || {}, get2 = (name, fallback = "") => row.querySelector('[name="' + name + '"]')?.value ?? fallback;
-    const bonuses = structuredClone(previous.bonuses || { attributes: {}, skills: {} });
-    if (row.querySelector('[name^="abilityAttr:"]')) {
-      bonuses.attributes = {};
-      for (const input of row.querySelectorAll('[name^="abilityAttr:"]')) if (Number(input.value)) bonuses.attributes[input.name.slice(12)] = Number(input.value);
-    }
-    if (row.querySelector("[data-ability-bonus-skills]")) {
-      bonuses.skills = {};
-      for (const r of row.querySelectorAll(".od-ability-bonus-skill")) {
-        const name = r.querySelector('[name="abilityBonusSkill"]').value.trim(), v = Number(r.querySelector('[name="abilityBonusValue"]').value) || 0;
-        if (name && v) bonuses.skills[name] = (bonuses.skills[name] || 0) + v;
-      }
-    }
-    const ability = { id: row.dataset.abilityId, name: get2("abilityName"), kind: get2("abilityKind"), level: Number(get2("abilityLevel", previous.level)) || 0, description: get2("abilityDescription"), damage: Number(get2("abilityDamage", previous.damage)) || 0, accuracy: Number(get2("abilityAccuracy", previous.accuracy)) || 0, skill: get2("abilitySkill", previous.skill || ""), bonuses };
-    abilityDrafts.set(ability.id, ability);
-    return ability;
-  }
-  function collect() {
-    const data = Object.fromEntries(new FormData(form));
-    Object.assign(values, data);
-    if (form.elements.useSkill) {
-      const input = String(values.useSkill || "").trim();
-      const match = skillChoices.find(([key, label]) => key.toLowerCase() === input.toLowerCase() || label.toLowerCase() === input.toLowerCase());
-      values.useSkill = match ? match[1] : input;
-    }
-    if (form.elements.acceptsMagazines) values.acceptsMagazines = form.elements.acceptsMagazines.checked;
-    if (form.querySelector('[name="magazineCompatible"]')) values.acceptedMagazineIds = [...form.querySelectorAll('[name="magazineCompatible"]:checked')].map((e) => e.value);
-    if (form.querySelector("[data-equipment-slots]")) values.slots = [...form.querySelectorAll('[name="equipmentSlot"]:checked')].map((e) => e.value);
-    values.playerRemovable = !!form.elements.playerRemovable?.checked;
-    const bonuses = { attributes: {}, skills: {}, skillCategories: {} };
-    for (const input of form.querySelectorAll('[name^="attr:"],[name^="skill:"]')) {
-      const [kind, ...key] = input.name.split(":");
-      const value = Number(input.value) || 0;
-      if (value) bonuses[kind === "attr" ? "attributes" : "skills"][key.join(":")] = value;
-    }
-    for (const input of form.querySelectorAll('[name^="skillCategory:"]')) bonuses.skillCategories[input.name.slice(14)] = input.value;
-    if (form.querySelector(".od-bonuses")) {
-      bonuses.rangeReduction = normalizeRangeReduction(Object.fromEntries(RANGE_BANDS.map(([key]) => [key, data["bonusRange:" + key]])));
-      values.bonuses = bonuses;
-    }
-    if (form.elements["weaponRange:clinch"]) values.rangeReduction = normalizeRangeReduction(Object.fromEntries(RANGE_BANDS.map(([key]) => [key, data["weaponRange:" + key]])));
-    if (form.querySelector("[data-abilities]")) values.abilities = [...form.querySelectorAll(".od-ability-row")].map(readAbilityRow).filter((a) => a.name.trim());
-    values.ammoIds = [...form.querySelectorAll('[name="ammoCompatible"]:checked')].map((e) => e.value);
-  }
-  function render2() {
-    const kind = form.elements.kind.value;
-    values.kind = kind;
-    let html = "";
-    if (kind === "consumable") {
-      html += select("subtype", "Use type", [["grenade", "Grenade \xB7 placeholder"], ["medkit", "Medkit"], ["repairkit", "Repair kit"], ["stim", "Stim"]], values.subtype || "grenade");
-      html += '<label>Use skill \xB7 optional<input name="useSkill" maxlength="80" list="od-item-use-skills" value="' + esc2(values.useSkill || "") + '" placeholder="None \xB7 no check"></label><datalist id="od-item-use-skills">' + skillChoices.map(([key, label]) => '<option value="' + esc2(label) + '"></option>').join("") + '</datalist><p class="cp-muted">Known skill: skill check. Unknown skill: choose a characteristic, then d100 vs d100. Failed checks spend the item.</p>';
-      if (["medkit", "repairkit"].includes(values.subtype)) html += field("healCritical", "Critical wounds restored", values.healCritical ?? 1, "number");
-      if (values.subtype === "stim") html += bonusEditor(values.bonuses, false);
-      if (!values.subtype || values.subtype === "grenade") html += '<p class="cp-muted">Grenades have no action yet.</p>';
-    }
-    if (kind === "resource") html += bonusEditor(values.bonuses, true, false);
-    if (kind === "ammo") html += field("damage", "Damage / round", values.damage ?? 0, "number") + field("penetration", "Armor penetration", values.penetration ?? 0, "number");
-    if (kind === "magazine") html += field("capacity", "Capacity", values.capacity ?? 6, "number") + field("loaded", "Rounds \xB7 GM correction", values.loaded ?? 0, "number") + select("loadedAmmoId", "Ammunition", [["", "Empty"], ...ammunition.map((a) => [a.id, a.name])], values.loadedAmmoId || "");
-    if (kind === "weapon") {
-      html += select("weaponKind", "Weapon type", [["melee", "Melee"], ["ranged", "Ranged"]], values.weaponKind || "melee") + field("accuracy", "Accuracy", values.accuracy ?? 0, "number");
-      if (values.weaponKind === "ranged") {
-        html += select("weaponCategory", "Weapon category", WEAPON_CATEGORIES, values.weaponCategory || "") + rangeEditor("weaponRange:", values.rangeReduction);
-        html += checkbox("acceptsMagazines", "Accepts detachable magazines", values.acceptsMagazines);
-        if (values.acceptsMagazines) html += "<fieldset><legend>Compatible magazines</legend>" + magazineChoices.map((m) => checkbox("magazineCompatible", m.name + " \xB7 " + m.capacity + " rounds", values.acceptedMagazineIds.some((id) => magazines.some((reference) => reference.id === id && reference.name === m.name && reference.capacity === m.capacity))).replace('name="magazineCompatible"', 'name="magazineCompatible" value="' + esc2(m.id) + '"')).join("") + (magazines.length ? "" : '<p class="cp-muted">Create a magazine in Items first.</p>') + "</fieldset>";
-        else html += field("capacity", "Built-in magazine capacity", values.capacity || 6, "number") + field("loaded", "Loaded rounds \xB7 GM correction", values.loaded || 0, "number") + select("loadedAmmoId", "Loaded ammunition", [["", "Empty"], ...ammunition.map((a) => [a.id, a.name])], values.loadedAmmoId || "") + "<fieldset><legend>Compatible ammunition</legend>" + ammunition.map((a) => checkbox("ammoCompatible", a.name, (values.ammoIds || []).includes(a.id)).replace('name="ammoCompatible"', 'name="ammoCompatible" value="' + esc2(a.id) + '"')).join("") + "</fieldset>";
-      } else html += field("damage", "Damage", values.damage ?? 0, "number");
-    }
-    if (["armor", "shield", "implant"].includes(kind)) {
-      html += field("armor", "Armor", values.armor ?? 0, "number") + field("criticalMax", kind === "implant" ? "Body part HP bonus" : "Critical durability", values.criticalMax ?? 1, "number") + (kind === "implant" ? "" : field("criticalDamage", "Critical damage taken", values.criticalDamage ?? 0, "number")) + '<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots \xB7 choose allowed parts</legend>' + [["any", "Any part"], ...parts, ...values.slots.filter((key) => key !== "any" && !parts.some(([k]) => k === key)).map((key) => [key, key])].map(([key, label]) => checkbox("equipmentSlot", label, values.slots.includes(key)).replace('name="equipmentSlot"', 'name="equipmentSlot" value="' + esc2(key) + '"')).join("") + "</fieldset>";
-      if (kind === "implant") html += '<p class="cp-muted">Adds maximum body-part HP. Equipping does not heal wounds.</p>';
-      if (kind === "implant") html += checkbox("playerRemovable", "Player may equip / remove this implant", values.playerRemovable) + bonusEditor(values.bonuses, true, false) + `<fieldset><legend>Granted abilities \xB7 available only while equipped</legend><div data-abilities>${(values.abilities || []).map(abilityRow).join("")}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
-    }
-    host.innerHTML = html;
-    if (form.elements.weaponCategory && !existing.id) form.elements.weaponCategory.required = true;
-    for (const input of host.querySelectorAll('[name^="attr:"],[name^="skill:"]')) input.min = "-999";
-    form.elements.quantity.closest("label").hidden = kind === "weapon" || kind === "magazine" && !!existing.id;
-  }
-  form.addEventListener("change", (e) => {
-    if (e.target.name === "abilityKind") {
-      const row = e.target.closest(".od-ability-row"), ability = readAbilityRow(row), scrollTop = dialog.scrollTop;
-      const template = document.createElement("template");
-      template.innerHTML = abilityRow(ability);
-      const replacement = template.content.firstElementChild;
-      row.replaceWith(replacement);
-      replacement.querySelector('[name="abilityKind"]').focus({ preventScroll: true });
-      dialog.scrollTop = scrollTop;
-      return;
-    }
-    if (["kind", "subtype", "weaponKind", "acceptsMagazines"].includes(e.target.name)) {
-      collect();
-      render2();
-    }
-  });
-  form.addEventListener("input", (e) => {
-    if (e.target.name === "newBonusSkillName") form.elements.newBonusSkillCategory.closest("label").hidden = !!ownSkill(e.target.value);
-  });
-  form.addEventListener("click", (e) => {
-    var _a;
-    const remove = e.target.closest("[data-remove-bonus-skill]");
-    if (remove) {
-      collect();
-      delete values.bonuses.skills[remove.dataset.removeBonusSkill];
-      delete values.bonuses.skillCategories?.[remove.dataset.removeBonusSkill];
-      render2();
-      return;
-    }
-    if (e.target.closest("[data-add-existing-bonus-skill]")) {
-      const key = form.elements.bonusSkillChoice.value, bonus = Number(form.elements.bonusSkillValue.value) || 0;
-      if (!key || !bonus) return;
-      collect();
-      values.bonuses.skills[key] = bonus;
-      const own = ownSkill(key);
-      if (own && ["combat", "applied"].includes(own[2])) values.bonuses.skillCategories[key] = own[2];
-      render2();
-      return;
-    }
-    if (e.target.closest("[data-add-bonus-skill]")) {
-      const input = form.elements.newBonusSkillName, name = input.value.trim(), bonus = Number(form.elements.newBonusSkillValue.value) || 0;
-      if (!name || name.length > 40 || ["__proto__", "constructor", "prototype"].includes(name)) {
-        input.setCustomValidity("Enter a skill name (1\u201340 characters).");
-        input.reportValidity();
-        input.oninput = () => input.setCustomValidity("");
-        return;
-      }
-      collect();
-      let choice = findSkill(skillChoices, name);
-      if (!choice) {
-        choice = [name, name];
-        skillChoices.push(choice);
-      }
-      values.bonuses.skills[choice[0]] = bonus;
-      (_a = values.bonuses).skillCategories ?? (_a.skillCategories = {});
-      const own = ownSkill(choice[0]);
-      if (!own || ["combat", "applied"].includes(own[2])) values.bonuses.skillCategories[choice[0]] = own ? own[2] : values.newBonusSkillCategory;
-      render2();
-      return;
-    }
-    if (e.target.closest("[data-add-ability-bonus]")) {
-      e.target.closest(".od-ability-row").querySelector("[data-ability-bonus-skills]").insertAdjacentHTML("beforeend", abilityBonusSkill());
-    }
-    e.target.closest("[data-remove-ability-bonus]")?.closest(".od-ability-bonus-skill").remove();
-    if (e.target.closest("[data-add-ability]")) {
-      host.querySelector("[data-abilities]").insertAdjacentHTML("beforeend", abilityRow());
-    }
-    e.target.closest("[data-remove-ability]")?.closest(".od-ability-row").remove();
-  });
-  document.body.append(dialog);
-  render2();
-  return new Promise((resolve) => {
-    const finish = (v) => {
-      dialog.close();
-      dialog.remove();
-      resolve(v);
-    };
-    form.querySelector("[data-cancel]").onclick = () => finish(null);
-    dialog.addEventListener("cancel", (e) => {
-      e.preventDefault();
-      finish(null);
-    });
-    form.addEventListener("submit", (e) => {
-      e.preventDefault();
-      collect();
-      if (["armor", "shield", "implant"].includes(values.kind) && !values.slots.length) {
-        host.querySelector("[data-equipment-slots]").insertAdjacentHTML("beforeend", '<p class="cp-muted">Choose at least one allowed slot.</p>');
-        return;
-      }
-      if (!values.name.trim()) {
-        form.elements.name.setCustomValidity("Enter a name.");
-        form.elements.name.reportValidity();
-        form.elements.name.oninput = () => form.elements.name.setCustomValidity("");
-        return;
-      }
-      finish(values);
-    });
-    dialog.showModal();
-  });
-}
-function skillEditor(o, key) {
-  const existing = key && Object.hasOwn(o.skills, key), core = ["Melee", "Parry"].includes(key);
-  const dialog = document.createElement("dialog");
-  dialog.className = "od-dialog";
-  dialog.innerHTML = `<form><h2>${existing ? "Edit skill" : "New skill"}</h2><label>Name<input name="name" required maxlength="40" value="${esc2(existing ? o.skillLabels[key] || key : "")}"></label><label>Description<textarea name="description" maxlength="2000">${esc2(o.skillDescriptions?.[key] || "")}</textarea></label><label>Base level<input name="level" type="number" min="0" max="10" value="${existing ? o.skills[key] : 0}"></label><label>Category<select name="category">${["combat", "abilities", "applied"].map((c) => `<option ${o.skillCategories[key] === c ? "selected" : ""}>${c}</option>`).join("")}</select></label><label class="od-check"><input name="strength" type="checkbox" ${o.skillStrengthBonuses[key] ? "checked" : ""}>Strength bonus for attack damage</label><fieldset><legend>Perks</legend><p class="cp-muted">Combined perk relief for attacks using this skill. Enter each distance band separately.</p>${RANGE_BANDS.map(([band, label]) => `<label>${esc2(label)} \xB7 penalty reduction<input name="perkRange:${band}" type="number" min="0" max="999" value="${o.skillRangeReduction?.[key]?.[band] || 0}"></label>`).join("")}<div data-perks></div><button type="button" data-add-perk>+ Perk</button></fieldset><div class="cp-row"><button type="button" data-cancel>Cancel</button>${existing && !core ? '<button type="button" class="danger" data-delete>Delete skill</button>' : ""}<button type="submit">Save</button></div></form>`;
-  const list = dialog.querySelector("[data-perks]");
-  const add = (value) => list.insertAdjacentHTML("beforeend", `<div class="cp-row"><input name="perk" maxlength="40" value="${esc2(value)}" aria-label="Perk"><textarea name="perkDescription" maxlength="2000" aria-label="Perk description" placeholder="Perk description">${esc2(o.skillPerkDescriptions?.[key]?.[value] || "")}</textarea><button type="button" data-remove-perk aria-label="Remove perk">\xD7</button></div>`);
-  for (const p of o.skillPerks[key] || []) add(p);
-  document.body.append(dialog);
-  return new Promise((resolve) => {
-    const finish = (v) => {
-      dialog.close();
-      dialog.remove();
-      resolve(v);
-    };
-    dialog.querySelector("[data-cancel]").onclick = () => finish(null);
-    dialog.querySelector("[data-delete]")?.addEventListener("click", () => finish({ delete: true }));
-    dialog.addEventListener("cancel", (e) => {
-      e.preventDefault();
-      finish(null);
-    });
-    dialog.addEventListener("click", (e) => {
-      if (e.target.closest("[data-add-perk]") && list.children.length < 12) add("");
-      e.target.closest("[data-remove-perk]")?.parentElement.remove();
-    });
-    dialog.querySelector("form").onsubmit = (e) => {
-      e.preventDefault();
-      const f = e.target;
-      finish({ name: f.elements.name.value.trim(), level: Number(f.elements.level.value), category: f.elements.category.value, description: f.elements.description.value.trim(), perkDescriptions: Object.fromEntries([...list.children].map((row) => [row.querySelector('[name="perk"]').value.trim(), row.querySelector('[name="perkDescription"]').value.trim()]).filter(([name]) => name)), strength: f.elements.strength.checked, rangeReduction: normalizeRangeReduction(Object.fromEntries(RANGE_BANDS.map(([band]) => [band, f.elements["perkRange:" + band].value]))), perks: [...list.querySelectorAll("input")].map((e2) => e2.value.trim()).filter(Boolean) });
-    };
-    dialog.showModal();
-  });
-}
-
-// ammunition.js
-var integer = (value, max = 999999) => Math.min(max, Math.max(0, Math.floor(Number(value) || 0)));
-var modifier = (value) => Math.min(999, Math.max(-999, Math.trunc(Number(value) || 0)));
-function sanitizeAmmunition(raw) {
-  const seen = /* @__PURE__ */ new Set();
-  return (Array.isArray(raw) ? raw : []).filter((item) => {
-    if (!item || typeof item.id !== "string" || !item.id || seen.has(item.id)) return false;
-    seen.add(item.id);
-    return true;
-  }).map((item) => ({
-    id: item.id,
-    name: String(item.name || "Ammo").trim() || "Ammo",
-    description: String(item.description || "").trim().slice(0, 2e3),
-    damage: integer(item.damage, 999),
-    penetration: modifier(item.penetration),
-    quantity: integer(item.quantity)
-  }));
-}
-function sanitizeMagazine(weapon) {
-  const capacity = integer(weapon.capacity, 999);
-  return {
-    weaponCategory: normalizeWeaponCategory(weapon.weaponCategory),
-    rangeReduction: normalizeRangeReduction(weapon.rangeReduction),
-    acceptsMagazines: weapon.acceptsMagazines !== false,
-    ...Array.isArray(weapon.acceptedMagazineIds) ? { acceptedMagazineIds: [...new Set(weapon.acceptedMagazineIds.filter((id) => typeof id === "string"))].slice(0, 200) } : {},
-    ammoIds: [...new Set(Array.isArray(weapon.ammoIds) ? weapon.ammoIds.filter((id) => typeof id === "string") : [])],
-    capacity,
-    loadedAmmoId: String(weapon.loadedAmmoId || ""),
-    loaded: integer(weapon.loaded, capacity)
-  };
-}
-function reloadMagazine(odyssey, weaponIndex, ammoId) {
-  const weapon = odyssey.weapons.ranged[weaponIndex];
-  const ammo = odyssey.ammunition.find((item) => item.id === ammoId);
-  if (!weapon || !ammo || !weapon.ammoIds.includes(ammoId)) throw new Error("Choose compatible ammunition.");
-  if (weapon.capacity < 1) throw new Error("Set magazine capacity first.");
-  if (ammo.quantity < 1) throw new Error("Ammo reserve is empty.");
-  if (weapon.loadedAmmoId !== ammoId && weapon.loaded > 0) {
-    const previous = odyssey.ammunition.find((item) => item.id === weapon.loadedAmmoId);
-    if (!previous) throw new Error("Loaded ammunition is missing from the inventory.");
-    if (previous.quantity + weapon.loaded > 999999) throw new Error("Ammo reserve is full.");
-    previous.quantity += weapon.loaded;
-    weapon.loaded = 0;
-  }
-  const count = Math.min(weapon.capacity - weapon.loaded, ammo.quantity);
-  if (count <= 0) throw new Error("Magazine is full or ammo reserve is empty.");
-  weapon.loadedAmmoId = ammoId;
-  weapon.loaded += count;
-  ammo.quantity -= count;
-}
-function getAmmoShot(odyssey, weaponIndex, ammoId, count) {
-  const weapon = odyssey.weapons.ranged[weaponIndex];
-  const ammo = odyssey.ammunition.find((item) => item.id === ammoId);
-  if (!weapon || !ammo || !weapon.ammoIds.includes(ammoId) || weapon.loadedAmmoId !== ammoId) {
-    throw new Error("The selected ammunition must be loaded by the GM first.");
-  }
-  if (!Number.isInteger(count) || count < 1 || count > weapon.loaded || count > weapon.capacity) {
-    throw new Error("Not enough rounds in the magazine.");
-  }
-  return { ammoId, count, damage: ammo.damage * count, penetration: ammo.penetration, name: ammo.name };
-}
-function consumeAmmo(odyssey, weaponIndex, shot) {
-  getAmmoShot(odyssey, weaponIndex, shot.ammoId, shot.count);
-  odyssey.weapons.ranged[weaponIndex].loaded -= shot.count;
-}
-function effectiveArmor(armor, penetration) {
-  if (penetration < 0 && armor <= 0) return armor;
-  return Math.max(0, armor - penetration);
 }
 
 // node_modules/@owlbear-rodeo/sdk/lib/api/PlayerApi.js
@@ -5676,6 +4358,69 @@ var RulerBuilder = class extends GenericItemBuilder {
   }
 };
 
+// node_modules/@owlbear-rodeo/sdk/lib/builders/ShapeBuilder.js
+var ShapeBuilder = class extends GenericItemBuilder {
+  constructor(player) {
+    super(player);
+    this._width = 0;
+    this._height = 0;
+    this._shapeType = "RECTANGLE";
+    this._style = {
+      fillColor: "black",
+      fillOpacity: 1,
+      strokeColor: "white",
+      strokeOpacity: 1,
+      strokeWidth: 5,
+      strokeDash: []
+    };
+    this._item.layer = "DRAWING";
+    this._item.name = "Shape";
+  }
+  width(width) {
+    this._width = width;
+    return this.self();
+  }
+  height(height) {
+    this._height = height;
+    return this.self();
+  }
+  shapeType(shapeType) {
+    this._shapeType = shapeType;
+    return this.self();
+  }
+  style(style) {
+    this._style = style;
+    return this.self();
+  }
+  fillColor(fillColor) {
+    this._style.fillColor = fillColor;
+    return this.self();
+  }
+  fillOpacity(fillOpacity) {
+    this._style.fillOpacity = fillOpacity;
+    return this.self();
+  }
+  strokeColor(strokeColor) {
+    this._style.strokeColor = strokeColor;
+    return this.self();
+  }
+  strokeOpacity(strokeOpacity) {
+    this._style.strokeOpacity = strokeOpacity;
+    return this.self();
+  }
+  strokeWidth(strokeWidth) {
+    this._style.strokeWidth = strokeWidth;
+    return this.self();
+  }
+  strokeDash(strokeDash) {
+    this._style.strokeDash = strokeDash;
+    return this.self();
+  }
+  build() {
+    return Object.assign(Object.assign({}, this._item), { type: "SHAPE", width: this._width, height: this._height, shapeType: this._shapeType, style: this._style });
+  }
+};
+
 // node_modules/@owlbear-rodeo/sdk/lib/builders/TextBuilder.js
 var TextBuilder = class extends GenericItemBuilder {
   constructor(player) {
@@ -6080,6 +4825,9 @@ function buildImage(image, grid) {
 function buildRuler() {
   return new RulerBuilder(playerApi);
 }
+function buildShape() {
+  return new ShapeBuilder(playerApi);
+}
 function buildText() {
   return new TextBuilder(playerApi);
 }
@@ -6091,729 +4839,74 @@ function buildSceneUpload() {
 }
 var lib_default = OBR;
 
-// profiles.js
-var LIBRARY_FORMAT = "odyssey-template-library";
-var TEMPLATE_FORMAT = "odyssey-character-template";
-var LIBRARY_ITEM_KEY = "com.codex.body-hp/template-library";
-var LIBRARY_STORAGE_KEY = "odyssey.templates.v1";
-var profileFields = ["skills", "skillCategories", "skillStrengthBonuses", "skillLabels", "skillPerks", "skillDescriptions", "skillPerkDescriptions", "skillRangeReduction", "attributes", "weapons", "ammunition", "inventory"];
-function profileData(tracker) {
-  return {
-    enabled: true,
-    minor: tracker.minor || 0,
-    serious: tracker.serious || 0,
-    body: structuredClone(tracker.body),
-    odyssey: { ...Object.fromEntries(profileFields.map((k) => [k, structuredClone(tracker.odyssey[k])])), ...tracker.odyssey.vehicle?.enabled ? { vehicle: { enabled: true, pilotTokenId: "" } } : {} }
-  };
-}
-function makeTemplate(name, tracker) {
-  const data = profileData(tracker);
-  data.minor = 0;
-  data.serious = 0;
-  for (const item of data.odyssey.inventory.items) item.criticalDamage = 0;
-  reconcileEquipment(data);
-  for (const part of Object.values(data.body)) {
-    part.current = part.max;
-    part.minor = 0;
-    part.serious = 0;
-  }
-  if (tracker.odyssey.vehicle?.enabled) data.odyssey.vehicle = { enabled: true, pilotTokenId: "" };
-  return { format: TEMPLATE_FORMAT, version: 1, id: newId(), name: String(name || "Character").trim().slice(0, 120), updatedAt: (/* @__PURE__ */ new Date()).toISOString(), data };
-}
-function normalizeLibrary(raw, sanitize) {
-  if (raw?.format !== LIBRARY_FORMAT || raw.version !== 1 || !Array.isArray(raw.templates)) throw new Error("Choose an Odyssey template library JSON (version 1).");
-  if (raw.templates.length > 100) throw new Error("A library can contain at most 100 templates.");
+// ammunition.js
+var integer = (value, max = 999999) => Math.min(max, Math.max(0, Math.floor(Number(value) || 0)));
+var modifier = (value) => Math.min(999, Math.max(-999, Math.trunc(Number(value) || 0)));
+function sanitizeAmmunition(raw) {
   const seen = /* @__PURE__ */ new Set();
-  const templates = raw.templates.map((t) => {
-    if (t?.format !== TEMPLATE_FORMAT || t.version !== 1 || !t.data?.body || !t.data?.odyssey) throw new Error("Invalid character template.");
-    const id = String(t.id || newId()).slice(0, 120);
-    if (seen.has(id)) throw new Error("Duplicate template IDs in library.");
-    seen.add(id);
-    return { format: TEMPLATE_FORMAT, version: 1, id, name: String(t.name || "Character").trim().slice(0, 120), updatedAt: String(t.updatedAt || ""), data: profileData(sanitize(t.data)) };
-  });
-  return { format: LIBRARY_FORMAT, version: 1, templates };
+  return (Array.isArray(raw) ? raw : []).filter((item) => {
+    if (!item || typeof item.id !== "string" || !item.id || seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  }).map((item) => ({
+    id: item.id,
+    name: String(item.name || "Ammo").trim() || "Ammo",
+    description: String(item.description || "").trim().slice(0, 2e3),
+    damage: integer(item.damage, 999),
+    penetration: modifier(item.penetration),
+    quantity: integer(item.quantity)
+  }));
 }
-function emptyLibrary() {
-  return { format: LIBRARY_FORMAT, version: 1, templates: [] };
+function sanitizeMagazine(weapon) {
+  const capacity = integer(weapon.capacity, 999);
+  return {
+    weaponCategory: normalizeWeaponCategory(weapon.weaponCategory),
+    rangeReduction: normalizeRangeReduction(weapon.rangeReduction),
+    acceptsMagazines: weapon.acceptsMagazines !== false,
+    ...Array.isArray(weapon.acceptedMagazineIds) ? { acceptedMagazineIds: [...new Set(weapon.acceptedMagazineIds.filter((id) => typeof id === "string"))].slice(0, 200) } : {},
+    ammoIds: [...new Set(Array.isArray(weapon.ammoIds) ? weapon.ammoIds.filter((id) => typeof id === "string") : [])],
+    capacity,
+    loadedAmmoId: String(weapon.loadedAmmoId || ""),
+    loaded: integer(weapon.loaded, capacity)
+  };
 }
-function mergeLibraries(local, imported) {
-  const entries = new Map(local.templates.map((t) => [t.id, t]));
-  for (const template of imported.templates) entries.set(template.id, template);
-  if (entries.size > 100) throw new Error("Library limit is 100 templates. Export or remove templates first.");
-  return { ...emptyLibrary(), templates: [...entries.values()] };
-}
-function instantiateTemplate(current2, template, sanitize) {
-  const validated = normalizeLibrary({ ...emptyLibrary(), templates: [template] }, sanitize).templates[0];
-  const data = structuredClone(validated.data);
-  const ammoIds = new Map(data.odyssey.ammunition.map((a) => [a.id, newId()]));
-  const magIds = new Map(data.odyssey.inventory.magazines.map((m) => [m.id, newId()]));
-  for (const a of data.odyssey.ammunition) a.id = ammoIds.get(a.id);
-  for (const mag of data.odyssey.inventory.magazines) {
-    mag.id = magIds.get(mag.id);
-    mag.loadedAmmoId = ammoIds.get(mag.loadedAmmoId) || "";
+function reloadMagazine(odyssey, weaponIndex, ammoId) {
+  const weapon = odyssey.weapons.ranged[weaponIndex];
+  const ammo = odyssey.ammunition.find((item) => item.id === ammoId);
+  if (!weapon || !ammo || !weapon.ammoIds.includes(ammoId)) throw new Error("Choose compatible ammunition.");
+  if (weapon.capacity < 1) throw new Error("Set magazine capacity first.");
+  if (ammo.quantity < 1) throw new Error("Ammo reserve is empty.");
+  if (weapon.loadedAmmoId !== ammoId && weapon.loaded > 0) {
+    const previous = odyssey.ammunition.find((item) => item.id === weapon.loadedAmmoId);
+    if (!previous) throw new Error("Loaded ammunition is missing from the inventory.");
+    if (previous.quantity + weapon.loaded > 999999) throw new Error("Ammo reserve is full.");
+    previous.quantity += weapon.loaded;
+    weapon.loaded = 0;
   }
-  for (const w of data.odyssey.weapons.ranged) {
-    if (w.acceptedMagazineIds) w.acceptedMagazineIds = w.acceptedMagazineIds.map((id) => magIds.get(id)).filter(Boolean);
-    w.id = newId();
-    w.ammoIds = w.ammoIds.map((id) => ammoIds.get(id)).filter(Boolean);
-    w.loadedAmmoId = ammoIds.get(w.loadedAmmoId) || "";
-    w.magazineId = magIds.get(w.magazineId) || "";
-  }
-  for (const w of data.odyssey.weapons.melee) w.id = newId();
-  for (const item of data.odyssey.inventory.items) item.id = newId();
-  const next = sanitize({ ...current2, ...data, odyssey: { ...current2.odyssey, ...data.odyssey, owner: current2.odyssey.owner, attackDraft: { targetTokenId: "", targetTokenName: "" } } });
-  return next;
+  const count = Math.min(weapon.capacity - weapon.loaded, ammo.quantity);
+  if (count <= 0) throw new Error("Magazine is full or ammo reserve is empty.");
+  weapon.loadedAmmoId = ammoId;
+  weapon.loaded += count;
+  ammo.quantity -= count;
 }
-function readLibrary(storage, sanitize) {
-  const raw = storage.getItem(LIBRARY_STORAGE_KEY);
-  return raw ? normalizeLibrary(JSON.parse(raw), sanitize) : emptyLibrary();
+function getAmmoShot(odyssey, weaponIndex, ammoId, count) {
+  const weapon = odyssey.weapons.ranged[weaponIndex];
+  const ammo = odyssey.ammunition.find((item) => item.id === ammoId);
+  if (!weapon || !ammo || !weapon.ammoIds.includes(ammoId) || weapon.loadedAmmoId !== ammoId) {
+    throw new Error("The selected ammunition must be loaded by the GM first.");
+  }
+  if (!Number.isInteger(count) || count < 1 || count > weapon.loaded || count > weapon.capacity) {
+    throw new Error("Not enough rounds in the magazine.");
+  }
+  return { ammoId, count, damage: ammo.damage * count, penetration: ammo.penetration, name: ammo.name };
 }
-function writeLibrary(storage, library) {
-  const json = JSON.stringify(library);
-  if (new TextEncoder().encode(json).length > 4 * 1024 * 1024) throw new Error("Library exceeds 4 MB. Export a smaller library.");
-  storage.setItem(LIBRARY_STORAGE_KEY, json);
+function consumeAmmo(odyssey, weaponIndex, shot) {
+  getAmmoShot(odyssey, weaponIndex, shot.ammoId, shot.count);
+  odyssey.weapons.ranged[weaponIndex].loaded -= shot.count;
 }
-function libraryFromScenes(scenes, sanitize) {
-  let result = emptyLibrary();
-  let found = false;
-  for (const scene of scenes || []) for (const item of scene.items || []) {
-    const payload = item.metadata?.[LIBRARY_ITEM_KEY];
-    if (payload) {
-      result = mergeLibraries(result, normalizeLibrary(payload, sanitize));
-      found = true;
-    }
-  }
-  if (!found) throw new Error("Selected scenes contain no Odyssey template library.");
-  return result;
-}
-
-// ui/characterTools.js
-function formDialog(title, fields, { danger = false, message = "", onChange, submitLabel = "Save" } = {}) {
-  const dialog = document.createElement("dialog");
-  dialog.className = "od-dialog";
-  dialog.innerHTML = `<form><h2>${esc2(title)}</h2>${message ? `<p>${esc2(message)}</p>` : ""}${fields.map((f) => `<label>${esc2(f.label)}${f.options ? `<select name="${esc2(f.name)}" ${f.required ? "required" : ""}>${f.options.map(([v, l]) => `<option value="${esc2(v)}" ${v === f.value ? "selected" : ""}>${esc2(l)}</option>`).join("")}</select>` : f.type === "textarea" ? `<textarea name="${esc2(f.name)}" maxlength="2000">${esc2(f.value)}</textarea>` : `<input name="${esc2(f.name)}" type="${esc2(f.type || "text")}" value="${esc2(f.value ?? "")}" ${f.required ? "required" : ""} ${f.type === "number" ? `min="${f.min ?? 0}" max="${f.max ?? 999999}" step="1"` : 'maxlength="120"'}>`}</label>`).join("")}<div class="cp-row"><button type="button" data-cancel>Cancel</button><button type="submit" class="${danger ? "danger" : ""}">${danger ? "Apply" : esc2(submitLabel)}</button></div></form>`;
-  document.body.append(dialog);
-  if (onChange) dialog.querySelector("form").addEventListener("change", (event) => onChange(event.target.form, event));
-  return new Promise((resolve) => {
-    let done = false;
-    const finish = (value) => {
-      if (done) return;
-      done = true;
-      dialog.close();
-      dialog.remove();
-      resolve(value);
-    };
-    dialog.querySelector("[data-cancel]").onclick = () => finish(null);
-    dialog.addEventListener("cancel", (e) => {
-      e.preventDefault();
-      finish(null);
-    });
-    dialog.querySelector("form").addEventListener("submit", (e) => {
-      e.preventDefault();
-      finish(Object.fromEntries(new FormData(e.target)));
-    });
-    dialog.showModal();
-  });
-}
-function installCharacterTools(host) {
-  installDescriptions();
-  const { OBR: OBR2, sanitize, getToken, getRole, canControl, update, refreshOverlay, render: render2, status, download } = host;
-  let library, storageError = "";
-  try {
-    library = readLibrary(window.localStorage, sanitize);
-  } catch (e) {
-    library = emptyLibrary();
-    storageError = e.message;
-  }
-  let poolMetadata = {}, catalog = { entries: [], errors: 0 }, poolDialog = null, scanTimer = null, scanPromise = null, scanFingerprint = "", scanWarning = "", poolWarning = "", scanRetryAt = 0;
-  const knownBlueprintIds = /* @__PURE__ */ new Map();
-  const refreshPool = (metadata, warning = poolWarning) => {
-    poolMetadata = metadata || {};
-    poolWarning = warning;
-    catalog = { ...poolEntries(poolMetadata), warning: [poolWarning, scanWarning].filter(Boolean).join(" ") };
-    poolDialog?.refresh();
-    render2();
-  };
-  const requirePoolGM = async () => {
-    if (getRole() !== "GM" || await OBR2.player.getRole() !== "GM") throw new Error("Only the GM can edit the campaign item pool.");
-  };
-  const poolStore = createCampaignPoolStore({ room: OBR2.room, scene: OBR2.scene, storage: window.localStorage, roomId: OBR2.room.id, requireGM: requirePoolGM, canSync: () => getRole() === "GM", onChange: refreshPool });
-  const readPool = () => poolStore.read();
-  const putBlueprints = async (blueprints, automatic = false) => {
-    await requirePoolGM();
-    const metadata = await readPool(), patch = {};
-    let count = Object.entries(metadata).filter(([key, value]) => key.startsWith(ITEM_POOL_PREFIX) && value && !value.deleted).length;
-    for (const blueprint of blueprints) {
-      validateBlueprint(blueprint);
-      const text2 = blueprintText(blueprint);
-      let id = knownBlueprintIds.get(text2);
-      if (!id) {
-        id = await blueprintId(blueprint);
-        knownBlueprintIds.set(text2, id);
-      }
-      const key = ITEM_POOL_PREFIX + id;
-      if (metadata[key] && (automatic || !metadata[key].deleted)) continue;
-      if (Object.hasOwn(patch, key)) continue;
-      if ((!metadata[key] || metadata[key].deleted) && ++count > 2e3) throw new Error("Campaign item pool is full. Export a backup and remove unused definitions.");
-      patch[key] = { blueprint };
-    }
-    await requirePoolGM();
-    if (Object.keys(patch).length) await poolStore.write(patch);
-    await readPool();
-  };
-  const importBlueprints = async (blueprints) => {
-    const clean = blueprints.map((raw) => {
-      const t = sanitize({}), id = newId();
-      copyBlueprint(t, raw, 1, id);
-      return captureBlueprint(sanitize(t), raw.type, id);
-    });
-    await putBlueprints(clean);
-  };
-  const scanPool = (force = false) => {
-    if (force) {
-      scanFingerprint = "";
-      scanRetryAt = 0;
-    }
-    if (getRole() !== "GM") return Promise.resolve();
-    if (scanPromise) return scanPromise;
-    scanPromise = (async () => {
-      try {
-        let tokens = host.getTokens();
-        const issues = [];
-        try {
-          if (host.getPoolTokens) tokens = await host.getPoolTokens();
-        } catch (e) {
-          issues.push("Scene reload failed: " + e.message);
-        }
-        const candidates = /* @__PURE__ */ new Map();
-        for (const token of tokens) {
-          try {
-            const t = host.tracker(token), o = t.odyssey;
-            const entries = [...o.inventory.items.map((i) => ["item", i.id]), ...o.inventory.magazines.map((i) => ["magazine", i.id]), ...o.ammunition.map((i) => ["ammo", i.id]), ...["melee", "ranged"].flatMap((kind) => o.weapons[kind].map((i) => ["weapon-" + kind, i.id]))];
-            for (const [type, id] of entries) {
-              try {
-                const blueprint = captureBlueprint(t, type, id);
-                validateBlueprint(blueprint);
-                candidates.set(blueprintText(blueprint), blueprint);
-              } catch (e) {
-                issues.push((token.name || "Character") + ": " + e.message);
-              }
-            }
-          } catch (e) {
-            issues.push((token.name || "Character") + ": " + e.message);
-          }
-        }
-        const nextWarning = issues.length ? "Some items could not be recovered: " + issues.slice(0, 3).join("; ") : "";
-        if (nextWarning !== scanWarning) {
-          scanWarning = nextWarning;
-          refreshPool(poolStore.metadata());
-        }
-        const fingerprint = [...candidates.keys()].sort().join("\n");
-        if (fingerprint === scanFingerprint) return;
-        await putBlueprints([...candidates.values()], true);
-        scanFingerprint = fingerprint;
-      } catch (e) {
-        scanFingerprint = "";
-        scanRetryAt = Date.now() + 3e4;
-        scanWarning = "Item pool: " + e.message;
-        refreshPool(poolStore.metadata());
-        status(scanWarning, "error");
-      }
-    })().finally(() => {
-      scanPromise = null;
-    });
-    return scanPromise;
-  };
-  const schedulePoolScan = () => {
-    if (getRole() !== "GM" || scanTimer || Date.now() < scanRetryAt) return;
-    scanTimer = setTimeout(() => {
-      scanTimer = null;
-      void scanPool();
-    }, 400);
-  };
-  void readPool().catch((e) => status("Item pool: " + e.message, "error"));
-  let busy = false;
-  const saveLibrary = (next) => {
-    if (getRole() !== "GM") throw new Error("Only the GM can edit templates.");
-    writeLibrary(window.localStorage, next);
-    library = next;
-    storageError = "";
-    render2();
-  };
-  const check = (id, gm = false) => {
-    const token = getToken(id);
-    if (!token || !canControl(token) || gm && getRole() !== "GM") throw new Error(gm ? "Only the GM can perform this action." : "You cannot control this character.");
-    return token;
-  };
-  const mutate = async (id, fn, gm = false) => {
-    check(id, gm);
-    await update(id, (current2) => {
-      check(id, gm);
-      const next = structuredClone(current2);
-      fn(next);
-      return next;
-    });
-    await refreshOverlay(id);
-    render2();
-  };
-  const readSelect = (root, attribute, value) => Array.from(root.querySelectorAll(`[${attribute}]`)).find((e) => e.getAttribute(attribute) === String(value))?.value || "";
-  const recipientsFor = (source) => {
-    if (!source || !canControl(source) || host.tracker(source).odyssey.vehicle?.enabled) return [];
-    return orderRecipients(source, host.getTokens().filter((t) => t.id !== source.id && (getRole() === "GM" || t.visible !== false) && !host.tracker(t).odyssey.vehicle?.enabled));
-  };
-  async function giveFlow(tokenId, type, id, target) {
-    const token = check(tokenId), entry = findInventoryEntry(host.tracker(token), type, id);
-    if (!entry) throw new Error("Item no longer exists.");
-    const max = type === "ammo" || type === "item" ? Number(entry.quantity) || 0 : 1;
-    if (max < 1) throw new Error("Nothing to give.");
-    const to = recipientsFor(token).find((t) => t.id === target);
-    if (!to) throw new Error("Choose a character.");
-    let quantity = 1;
-    if (max > 1) {
-      const value = await formDialog("Give " + entry.name + " \u2192 " + (to.name || to.id), [{ name: "quantity", label: "Quantity (1\u2013" + max + ")", type: "number", min: 1, max, value: 1, required: true }], { submitLabel: "Give" });
-      if (!value) return;
-      quantity = Number(value.quantity);
-    }
-    const result = await host.transferEntry(tokenId, target, type, id, quantity);
-    status(result.summary, "success");
-  }
-  let dragging = false;
-  function startDrag(grip, event) {
-    if (dragging || busy || event.pointerType === "mouse" && event.button !== 0) return;
-    const tokenId = grip.closest("#selectedTokenPanel")?.dataset.tokenId || host.getToken()?.id, type = grip.dataset.giveDrag, id = grip.dataset.id;
-    if (!tokenId) return;
-    event.preventDefault();
-    dragging = true;
-    const startX = event.clientX, startY = event.clientY, label = grip.closest(".cp-card")?.querySelector("b")?.textContent || "Item";
-    let ghost = null, bar = null, over = null, moved = false, frame = 0, lastX = startX, lastY = startY;
-    const chipAt = (x, y) => document.elementFromPoint(x, y)?.closest?.("[data-give-target]") || null;
-    const mark = (chip) => {
-      if (chip !== over) over?.classList.remove("is-over");
-      over = chip;
-      over?.classList.add("is-over");
-    };
-    const refresh = () => {
-      if (!moved) return;
-      mark(chipAt(lastX, lastY));
-      frame = requestAnimationFrame(refresh);
-    };
-    const move = (e) => {
-      lastX = e.clientX;
-      lastY = e.clientY;
-      if (!moved) {
-        if (Math.hypot(e.clientX - startX, e.clientY - startY) < 6) return;
-        moved = true;
-        ghost = document.createElement("div");
-        ghost.className = "od-drag-ghost";
-        ghost.textContent = label;
-        document.body.append(ghost);
-        bar = document.createElement("div");
-        bar.className = "od-give-overlay";
-        bar.innerHTML = '<span class="cp-muted">Drop on a character to give \u201C' + esc2(label) + "\u201D</span>" + recipientsFor(host.getToken(tokenId)).map((t) => '<span class="od-give-chip" data-give-target="' + esc2(t.id) + '">' + esc2(t.name || t.id) + "</span>").join("");
-        document.body.append(bar);
-        document.body.classList.add("od-giving");
-        frame = requestAnimationFrame(refresh);
-      }
-      ghost.style.transform = "translate(" + (e.clientX + 12) + "px," + (e.clientY + 12) + "px)";
-      mark(chipAt(e.clientX, e.clientY));
-    };
-    const cleanup = () => {
-      cancelAnimationFrame(frame);
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", cancel);
-      window.removeEventListener("keydown", key);
-      ghost?.remove();
-      bar?.remove();
-      over?.classList.remove("is-over");
-      document.body.classList.remove("od-giving");
-      dragging = false;
-    };
-    const cancel = () => cleanup();
-    const key = (e) => {
-      if (e.key === "Escape") cleanup();
-    };
-    const up = (e) => {
-      const target = moved ? chipAt(e.clientX, e.clientY)?.dataset.giveTarget : "";
-      cleanup();
-      if (!target) return;
-      busy = true;
-      giveFlow(tokenId, type, id, target).catch((error) => status(error.message, "error")).finally(() => {
-        busy = false;
-        render2();
-      });
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", cancel);
-    window.addEventListener("keydown", key);
-  }
-  document.addEventListener("pointerdown", (event) => {
-    const grip = event.target.closest?.("[data-give-drag]");
-    if (grip) startDrag(grip, event);
-  });
-  async function handle(action, node) {
-    if (action === "vehicle-toggle" || action === "vehicle-enter" || action === "vehicle-exit") {
-      const vehicle = getToken(), data = vehicle && host.tracker(vehicle);
-      if (!vehicle || vehicle.visible === false && getRole() !== "GM") throw Error("Vehicle is unavailable.");
-      if (action === "vehicle-toggle") {
-        if (getRole() !== "GM") throw Error("Only the GM can configure vehicles.");
-        if (data.odyssey.vehicle?.pilotTokenId) throw Error("Exit the vehicle before changing its type.");
-        await host.setVehicle(vehicle.id, !data.odyssey.vehicle?.enabled);
-      } else if (action === "vehicle-exit") await host.setVehicle(vehicle.id, true, "");
-      else {
-        const tokens = host.getTokens(), choices = tokens.filter((t) => t.id !== vehicle.id && canControl(t) && !host.tracker(t).odyssey.vehicle?.enabled && !tokens.some((v) => host.tracker(v).odyssey.vehicle?.pilotTokenId === t.id));
-        const value = await formDialog("Enter vehicle", [{ name: "pilot", label: "Driver / pilot", value: "", required: true, options: [["", "Choose character"], ...choices.map((t) => [t.id, t.name || t.id])] }], { submitLabel: "Enter", message: "Vehicle body, items and weapons stay on this token. Characteristics and skill rolls use the driver." });
-        if (!value) return;
-        await host.setVehicle(vehicle.id, true, value.pilot);
-      }
-      status("Vehicle updated.", "success");
-      return;
-    }
-    const token = check();
-    const tokenId = token.id, panel = node.closest("#selectedTokenPanel"), id = node.dataset.id;
-    const gmActions = ["add-item", "edit-item", "delete-item", "add-mag", "fill-mag", "set-mag-rounds", "empty-mag", "delete-mag", "mount-mag", "apply-template"];
-    if (action === "open-item-pool") check(tokenId, true);
-    if (gmActions.includes(action) || action.includes("template") || action.includes("library") || action.startsWith("account-")) check(tokenId, true);
-    if (action === "activate-implant") {
-      await host.activateAbility(tokenId, id, node.dataset.abilityId);
-      status("Implant bonuses activated.", "success");
-      return;
-    }
-    if (action === "implant-attack") {
-      host.selectImplantAttack(tokenId, node.dataset.key);
-      status("Implant attack selected. Choose a target in Attack.", "success");
-      return;
-    }
-    if (action === "add-item" || action === "edit-entry") {
-      check(tokenId, true);
-      const t = host.tracker(token), o = t.odyssey, type = node.dataset.entryType || "item";
-      const existing = action === "edit-entry" ? findInventoryEntry(t, type, id) : null;
-      if (action === "edit-entry" && !existing) throw new Error("Item no longer exists.");
-      const kind = type.startsWith("weapon-") ? "weapon" : type === "item" ? ["item", "tool"].includes(existing?.kind) ? "resource" : existing?.kind === "medical" ? "consumable" : existing?.kind || "resource" : type;
-      const values = await itemEditor({ existing: { ...existing, ...type.startsWith("weapon-") ? { weaponKind: type.slice(7) } : {} }, type: kind, skills: Object.entries(o.skills).map(([k]) => [k, o.skillLabels[k] || k, o.skillCategories[k]]), parts: Object.entries(t.body).map(([k, p]) => [k, p.label || k]), ammunition: o.ammunition, magazines: o.inventory.magazines });
-      if (!values) return;
-      const entryId = existing?.id || newId(), entryType = values.kind === "weapon" ? "weapon-" + values.weaponKind : ["ammo", "magazine"].includes(values.kind) ? values.kind : "item";
-      let blueprint;
-      await mutate(tokenId, (t2) => {
-        saveInventoryEntry(t2, existing ? { type, id } : null, values, entryId);
-        blueprint = captureBlueprint(sanitize(t2), entryType, entryId);
-      }, true);
-      try {
-        await putBlueprints([blueprint]);
-      } catch (e) {
-        throw new Error("Item saved on character; campaign pool was not updated: " + e.message);
-      }
-    } else if (action === "open-item-pool") {
-      await requirePoolGM();
-      await readPool();
-      await scanPool(true);
-      await readPool();
-      poolDialog = showItemPool({
-        getCatalog: () => catalog,
-        character: token.name || "Character",
-        onRefresh: async () => {
-          await readPool();
-          await scanPool(true);
-          await readPool();
-        },
-        onGive: async (entryId) => {
-          const entry = catalog.entries.find((e) => e.id === entryId);
-          if (!entry) throw new Error("Item definition no longer exists.");
-          const value = await formDialog("Give " + entry.blueprint.values.name, [{ name: "quantity", label: "Quantity", type: "number", min: 1, max: entry.blueprint.type === "ammo" ? 999999 : entry.blueprint.type.startsWith("weapon-") ? 20 : 1e3, value: 1 }]);
-          if (!value) return false;
-          const copyId = newId();
-          await mutate(tokenId, (t) => copyBlueprint(t, entry.blueprint, Number(value.quantity), copyId), true);
-          return true;
-        },
-        onDelete: async (entryId) => {
-          if (!await formDialog("Remove from campaign pool?", [], { danger: true, message: "Existing items on characters are kept." })) return false;
-          await requirePoolGM();
-          await poolStore.write({ [ITEM_POOL_PREFIX + entryId]: { deleted: true } });
-          await readPool();
-          return true;
-        },
-        onAccountSave: async () => {
-          await requirePoolGM();
-          await readPool();
-          if (!catalog.entries.length) throw Error("No item definitions to save.");
-          const items = catalog.entries.map((entry) => buildText().name(entry.blueprint.values.name).plainText(entry.blueprint.values.name).position({ x: 0, y: 0 }).metadata({ [ITEM_POOL_ASSET_KEY]: exportPool([entry]) }).build());
-          await OBR2.assets.uploadScenes([buildSceneUpload().name("Odyssey Item Pool").items(items).build()], true);
-          return { message: "Assets folder picker closed. Verify the item-pool snapshot in your Owlbear account." };
-        },
-        onAccountLoad: async () => {
-          await requirePoolGM();
-          const scenes = await OBR2.assets.downloadScenes(true, "Odyssey Item Pool");
-          if (!scenes?.length) return false;
-          await importBlueprints(poolFromScenes(scenes));
-          return { message: "Item pool library loaded." };
-        },
-        onExport: async () => {
-          await requirePoolGM();
-          download("odyssey-item-pool.json", JSON.stringify(exportPool(catalog.entries), null, 2));
-        },
-        onImport: () => new Promise((resolve, reject) => {
-          const input = document.createElement("input");
-          input.type = "file";
-          input.accept = ".json,application/json";
-          input.addEventListener("cancel", () => resolve(false));
-          input.onchange = async () => {
-            try {
-              const file = input.files?.[0];
-              if (!file) {
-                resolve(false);
-                return;
-              }
-              if (file.size > 4 * 1024 * 1024) throw new Error("Item pool JSON must be under 4 MB.");
-              await requirePoolGM();
-              await importBlueprints(parsePoolJSON(JSON.parse(await file.text())));
-              resolve(true);
-            } catch (e) {
-              reject(e);
-            }
-          };
-          input.click();
-        })
-      });
-      await poolDialog.closed;
-      poolDialog = null;
-    } else if (action === "delete-entry") {
-      check(tokenId, true);
-      if (!await formDialog("Remove item?", [], { danger: true, message: "Remove this item from this token?" })) return;
-      await mutate(tokenId, (t) => deleteInventoryEntry(t, node.dataset.entryType, id), true);
-    } else if (action === "add-skill" || action === "edit-skill") {
-      check(tokenId, true);
-      if (host.getEffective?.(token).pilot) throw Error("Edit skills on the driver character token.");
-      const key = node.dataset.skill, o = host.tracker(token).odyssey;
-      const value = await skillEditor(o, key);
-      if (!value) return;
-      const skillKey = key || newId();
-      await mutate(tokenId, (t) => {
-        const d = t.odyssey;
-        if (key && !Object.hasOwn(d.skills, key)) throw new Error("Skill no longer exists.");
-        if (value.delete) {
-          if (["Melee", "Parry"].includes(key)) throw new Error("Core combat skill cannot be removed.");
-          for (const field of ["skills", "skillLabels", "skillCategories", "skillStrengthBonuses", "skillPerks", "skillDescriptions", "skillPerkDescriptions", "skillRangeReduction"]) delete d[field][key];
-          return;
-        }
-        d.skills[skillKey] = value.level;
-        d.skillLabels[skillKey] = value.name;
-        d.skillCategories[skillKey] = value.category;
-        d.skillStrengthBonuses[skillKey] = value.strength;
-        d.skillPerks[skillKey] = value.perks;
-        d.skillDescriptions[skillKey] = value.description;
-        d.skillPerkDescriptions[skillKey] = value.perkDescriptions;
-        d.skillRangeReduction ?? (d.skillRangeReduction = {});
-        d.skillRangeReduction[skillKey] = value.rangeReduction;
-      }, true);
-    } else if (action === "edit-training") {
-      check(tokenId, true);
-      const o = host.tracker(token).odyssey;
-      const value = await formDialog("Armor training", Object.entries(ARMOR_TRAINING).map(([key, label]) => ({ name: key, label, type: "number", min: 0, max: 1, value: o.skills[key] || 0 })));
-      if (!value) return;
-      await mutate(tokenId, (t) => {
-        for (const key of Object.keys(ARMOR_TRAINING)) t.odyssey.skills[key] = Number(value[key]) >= 1 ? 1 : 0;
-      }, true);
-    } else if (action === "remove-effect") {
-      await mutate(tokenId, (t) => {
-        t.odyssey.effects = t.odyssey.effects.filter((e) => e.id !== id);
-      }, true);
-    } else if (action === "use-item") {
-      const item = host.tracker(token).odyssey.inventory.items.find((i) => i.id === id);
-      if (!item) throw new Error("Item no longer exists.");
-      const targets = host.getTokens().filter((t) => getRole() === "GM" || t.visible !== false);
-      const partsFor = (target2) => Object.entries(host.tracker(target2).body).filter(([, p]) => getRole() === "GM" || !p.hidden).map(([k, p]) => [k, p.label || k]);
-      const fields = [{ name: "target", label: "Target", value: "", options: [["", "Self"], ...targets.filter((t) => t.id !== tokenId).map((t) => [t.id, t.name || t.id])] }];
-      const repairOptions = (target2) => host.tracker(target2).odyssey.inventory.items.filter((i) => ["armor", "shield"].includes(i.kind) && i.quantity > 0 && i.criticalDamage > 0 && (getRole() === "GM" || !i.equippedPart || !host.tracker(target2).body[i.equippedPart]?.hidden)).map((i) => [i.id, i.name + " \xB7 durability " + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + (i.equippedPart ? " \xB7 equipped" : " \xB7 inventory")]);
-      if (item.subtype === "repairkit") fields.push({ name: "gear", label: "Armor in inventory", options: [["", "Choose damaged armor"], ...repairOptions(token)] });
-      else if (item.subtype !== "stim") fields.push({ name: "part", label: "Body part", options: partsFor(token) });
-      const value = await formDialog("Use " + item.name, fields, { submitLabel: "Use item", onChange: (form, event) => {
-        if (event.target.name !== "target") return;
-        if (form.elements.gear) {
-          const target3 = host.getToken(form.elements.target.value || tokenId);
-          form.elements.gear.innerHTML = '<option value="">Choose damaged armor</option>' + (target3 ? repairOptions(target3).map(([key, label]) => '<option value="' + esc2(key) + '">' + esc2(label) + "</option>").join("") : "");
-          return;
-        }
-        if (!form.elements.part) return;
-        const target2 = host.getToken(form.elements.target.value || tokenId);
-        form.elements.part.innerHTML = target2 ? partsFor(target2).map(([key, label]) => '<option value="' + esc2(key) + '">' + esc2(label) + "</option>").join("") : "";
-      } });
-      if (!value) return;
-      check(tokenId);
-      const target = host.getToken(value.target || tokenId);
-      if (!target) throw new Error("Target no longer exists.");
-      const currentItem = host.tracker(check(tokenId)).odyssey.inventory.items.find((row) => row.id === id);
-      if (!currentItem) throw Error("Item no longer exists.");
-      const useOdyssey = host.getEffective ? host.getEffective(check(tokenId)) : effectiveOdyssey(host.tracker(check(tokenId)).odyssey), requirement = itemUseRequirement(useOdyssey, currentItem);
-      let attribute = "";
-      if (requirement.mode === "attribute") {
-        const choice = await formDialog("Use " + currentItem.name + " \xB7 choose characteristic", [{ name: "attribute", label: "Characteristic", value: "", required: true, options: [["", "Choose a characteristic"], ...ATTRIBUTES.map((key) => [key, key + " (" + (useOdyssey.attributes[key] || 0) + ")"])] }], { submitLabel: "Roll and use", message: "Unknown skill: " + requirement.skill + ". First pass a characteristic check, then d100 vs d100. A failed check spends one item without an effect." });
-        if (!choice) return;
-        attribute = choice.attribute;
-      }
-      const result = await host.useItem(tokenId, id, target.id, item.subtype === "repairkit" ? value.gear || "" : value.part || "", attribute);
-      status(result.summary, result.success ? "success" : "error");
-      return;
-    } else if (action === "reload-weapon") {
-      const index = Number(node.dataset.index), ammoId = readSelect(panel, "data-reload-kind", index);
-      await mutate(tokenId, (t) => reloadMagazine(t.odyssey, index, ammoId), true);
-    } else if (action === "delete-item") {
-      const yes = await formDialog("Remove item?", [], { danger: true, message: "This removes the item from this token." });
-      if (!yes) return;
-      await mutate(tokenId, (t) => {
-        unequipItem(t, id);
-        t.odyssey.inventory.items = t.odyssey.inventory.items.filter((i) => i.id !== id);
-      }, true);
-    } else if (action === "consume") await mutate(tokenId, (t) => consumeItem(t, id));
-    else if (action === "equip") {
-      const part = readSelect(panel, "data-equip-part", id);
-      await mutate(tokenId, (t) => equipItem(t, id, part, getRole() === "GM"));
-    } else if (action === "unequip") await mutate(tokenId, (t) => unequipItem(t, id, getRole() === "GM"));
-    else if (action === "add-mag") {
-      const value = await formDialog("New magazine", [{ name: "name", label: "Name", required: true, value: "Magazine" }, { name: "capacity", label: "Capacity", type: "number", min: 1, max: 999, value: 6 }]);
-      if (!value) return;
-      const magazine = { id: newId(), name: value.name, capacity: Number(value.capacity), loaded: 0, loadedAmmoId: "" };
-      await mutate(tokenId, (t) => {
-        if (t.odyssey.inventory.magazines.length >= 200) throw new Error("Magazine limit is 200.");
-        t.odyssey.inventory.magazines.push(magazine);
-      }, true);
-    } else if (action === "set-mag-rounds") {
-      const tracker = host.tracker(check(tokenId, true)), o = tracker.odyssey;
-      const mag = o.inventory.magazines.find((m) => m.id === id);
-      if (!mag) throw new Error("Magazine no longer exists.");
-      const weapon = o.weapons.ranged.find((w) => w.magazineId === id);
-      const ammo = o.ammunition.filter((a) => !weapon || Array.isArray(weapon.acceptedMagazineIds) || weapon.ammoIds.includes(a.id));
-      const value = await formDialog("GM \xB7 Set magazine rounds", [
-        { name: "rounds", label: "Rounds (0\u2013" + mag.capacity + ")", type: "number", min: 0, max: mag.capacity, value: mag.loaded, required: true },
-        { name: "ammoId", label: "Ammunition type", value: mag.loadedAmmoId, options: [["", "Empty / no ammunition"], ...ammo.map((a) => [a.id, a.name])] }
-      ], { message: "Direct GM correction. Ammunition reserve is not changed; this is not a reload." });
-      if (!value) return;
-      await mutate(tokenId, (t) => setMagazineRounds(t.odyssey, id, Number(value.rounds), value.ammoId), true);
-    } else if (action === "fill-mag") {
-      const ammoId = readSelect(panel, "data-mag-ammo", id);
-      await mutate(tokenId, (t) => fillMagazine(t.odyssey, id, ammoId), true);
-    } else if (action === "empty-mag") await mutate(tokenId, (t) => emptyMagazine(t.odyssey, id), true);
-    else if (action === "delete-mag") await mutate(tokenId, (t) => {
-      emptyMagazine(t.odyssey, id);
-      t.odyssey.inventory.magazines = t.odyssey.inventory.magazines.filter((m) => m.id !== id);
-    }, true);
-    else if (action === "mount-mag") {
-      const index = Number(node.dataset.index), magId = readSelect(panel, "data-weapon-mag", index);
-      await mutate(tokenId, (t) => swapMagazine(t.odyssey, index, magId), true);
-    } else if (action === "save-template") {
-      const value = await formDialog("Save character template", [{ name: "name", label: "Template name", required: true, value: token.name || "Character" }], { message: "Saves a healthy character. Owner, target, history and bridge events are excluded." });
-      if (!value) return;
-      if (storageError) throw new Error("Export the unreadable local library before importing a replacement. " + storageError);
-      const current2 = check(tokenId);
-      const template = makeTemplate(value.name, host.tracker(current2));
-      saveLibrary(mergeLibraries(library, { ...emptyLibrary(), templates: [template] }));
-    } else if (action === "export-library") {
-      const json = storageError ? window.localStorage.getItem(LIBRARY_STORAGE_KEY) : JSON.stringify(library, null, 2);
-      download("odyssey-templates.json", json || "{}");
-      return;
-    } else if (action === "import-library") {
-      const input = document.createElement("input");
-      input.type = "file";
-      input.accept = ".json,application/json";
-      input.onchange = async () => {
-        try {
-          const file = input.files?.[0];
-          if (!file) return;
-          if (file.size > 4 * 1024 * 1024) throw new Error("Library must be under 4 MB.");
-          const incoming = normalizeLibrary(JSON.parse(await file.text()), sanitize);
-          if (storageError) {
-            const yes = await formDialog("Replace unreadable library?", [], { danger: true, message: "Export your existing JSON first. This replaces the unreadable local copy." });
-            if (!yes) return;
-            saveLibrary(incoming);
-          } else saveLibrary(mergeLibraries(library, incoming));
-          status("Template library imported.", "success");
-        } catch (e) {
-          status(e.message, "error");
-        }
-      };
-      input.click();
-      return;
-    } else if (action === "apply-template") {
-      const template = library.templates.find((t) => t.id === id);
-      if (!template) throw new Error("Template no longer exists.");
-      const yes = await formDialog(`Apply ${template.name}?`, [], { danger: true, message: "Replaces body, attributes, skills, weapons and inventory on this token. Destination owner and history are preserved. Saved attack target is cleared." });
-      if (!yes) return;
-      const source = check(tokenId, true), next = instantiateTemplate(host.tracker(source), template, sanitize);
-      await mutate(tokenId, (t) => {
-        t.enabled = next.enabled;
-        t.minor = next.minor;
-        t.serious = next.serious;
-        t.body = next.body;
-        t.odyssey = { ...next.odyssey, owner: t.odyssey.owner };
-      }, true);
-      host.resetDraft?.(tokenId);
-    } else if (action === "rename-template" || action === "duplicate-template") {
-      const t = library.templates.find((t2) => t2.id === id);
-      if (!t) throw new Error("Template no longer exists.");
-      const value = await formDialog(action === "rename-template" ? "Rename template" : "Duplicate template", [{ name: "name", label: "Name", required: true, value: t.name + (action === "duplicate-template" ? " copy" : "") }]);
-      if (!value) return;
-      const copy = { ...structuredClone(t), name: value.name.trim(), updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
-      const next = structuredClone(library);
-      if (action === "duplicate-template") {
-        copy.id = newId();
-        next.templates.push(copy);
-      } else next.templates = next.templates.map((x) => x.id === id ? copy : x);
-      saveLibrary(normalizeLibrary(next, sanitize));
-    } else if (action === "delete-template") {
-      const yes = await formDialog("Remove template?", [], { danger: true, message: "Existing characters are unaffected." });
-      if (!yes) return;
-      saveLibrary({ ...library, templates: library.templates.filter((t) => t.id !== id) });
-    } else if (action === "account-save") {
-      if (!library.templates.length) throw new Error("Save at least one template first.");
-      const items = library.templates.map((t) => buildText().name(t.name).plainText(t.name).position({ x: 0, y: 0 }).metadata({ [LIBRARY_ITEM_KEY]: { ...emptyLibrary(), templates: [t] } }).build());
-      await OBR2.assets.uploadScenes([buildSceneUpload().name("Odyssey Templates").items(items).build()], true);
-      status("Assets folder picker closed. Verify the library snapshot in your Owlbear account.", "info");
-      return;
-    } else if (action === "account-load") {
-      const scenes = await OBR2.assets.downloadScenes(true, "Odyssey Templates");
-      if (!scenes?.length) return;
-      const incoming = libraryFromScenes(scenes, sanitize);
-      if (storageError) {
-        const yes = await formDialog("Replace unreadable library?", [], { danger: true, message: "Export your existing JSON before replacing it with the account snapshot." });
-        if (!yes) return;
-        saveLibrary(incoming);
-      } else saveLibrary(mergeLibraries(library, incoming));
-    }
-    status("Saved.", "success");
-  }
-  document.addEventListener("click", (event) => {
-    const node = event.target.closest?.("[data-od-action]");
-    if (!node || node.disabled || busy) return;
-    busy = true;
-    document.querySelectorAll("[data-od-action]").forEach((e) => {
-      if (e instanceof HTMLButtonElement) e.disabled = true;
-    });
-    handle(node.dataset.odAction, node).catch((e) => status(e.message, "error")).finally(() => {
-      busy = false;
-      render2();
-      if (node.isConnected) node.disabled = false;
-    });
-  });
-  const reload = () => {
-    try {
-      library = readLibrary(window.localStorage, sanitize);
-      storageError = "";
-      render2();
-    } catch (e) {
-      storageError = e.message;
-      render2();
-    }
-  };
-  window.addEventListener("storage", (event) => {
-    if (event.key === LIBRARY_STORAGE_KEY) reload();
-  });
-  const disabledWhileBusy = (html) => busy ? html.replaceAll("<button ", "<button disabled ").replaceAll("<select ", "<select disabled ").replaceAll("<input ", "<input disabled ") : html;
-  return { renderVehicle: (token) => {
-    const vehicle = host.tracker(token).odyssey.vehicle;
-    if (!vehicle?.enabled && getRole() !== "GM") return "";
-    const driver = vehicle?.pilotTokenId && getToken(vehicle.pilotTokenId), canExit = getRole() === "GM" || driver && canControl(driver);
-    return '<div class="cp-screen cp-row od-vehicle"><span class="cp-section-title">Vehicle</span>' + (vehicle?.enabled ? vehicle.pilotTokenId ? '<span class="cp-pill">Driver: ' + esc2(driver?.name || "Unavailable") + "</span>" + (canExit ? '<button type="button" data-od-action="vehicle-exit" title="Exit vehicle">Exit vehicle</button>' : "") : '<span class="cp-muted">No driver</span><button type="button" data-od-action="vehicle-enter" title="Enter vehicle">Enter vehicle</button>' : "") + (getRole() === "GM" ? '<button type="button" data-od-action="vehicle-toggle" title="' + (vehicle?.enabled ? "Make ordinary character" : "Mark as vehicle") + '">' + (vehicle?.enabled ? "Make ordinary character" : "Mark as vehicle") + "</button>" : "") + "</div>";
-  }, syncPool: schedulePoolScan, isBusy: () => busy, renderInventory: (tracker) => disabledWhileBusy(inventoryView(tracker, getRole() === "GM", recipientsFor(host.getToken()))), renderTemplates: () => getRole() !== "GM" ? "" : disabledWhileBusy(`${storageError ? `<p class="cp-banner err">Local library could not be read: ${esc2(storageError)}. Export JSON before replacing it.</p>` : ""}${templatesView(library, getRole() === "GM")}`) };
+function effectiveArmor(armor, penetration) {
+  if (penetration < 0 && armor <= 0) return armor;
+  return Math.max(0, armor - penetration);
 }
 
 // shared.js
@@ -7886,6 +5979,2099 @@ function buildAttackSummary({ part, outcome, damage, attackRoll, attackTotal, de
   return `${getAttackOutcomeIcon(outcome)} Missed ${part}. ${attackTotal} vs ${defenseTotal}.`;
 }
 
+// grenade.js
+var ROLL_ZONE_METERS = 5;
+var SCATTER_METERS = [1, 3];
+function throwResolution(check, distanceMeters2) {
+  const results = (check?.stages || []).map((stage) => stage.result?.outcome);
+  const critFail = results.includes("critical-failure");
+  const critSuccess = !critFail && results.at(-1) === "critical-success";
+  const rolled = check && check.mode !== "none";
+  if (critFail) return { landing: "thrower", crit: "failure", noDodge: false };
+  if (!rolled || critSuccess || check.success || distanceMeters2 <= ROLL_ZONE_METERS) return { landing: "aimed", crit: critSuccess ? "success" : "", noDodge: critSuccess };
+  return { landing: "scatter", crit: "", noDodge: false };
+}
+function scatterOffset(r1, r2) {
+  const angle = r1 * Math.PI * 2, [min, max] = SCATTER_METERS, meters = min + r2 * (max - min);
+  return { dx: Math.cos(angle) * meters, dy: Math.sin(angle) * meters, meters };
+}
+function blastDamage(item, armor, avoided = false) {
+  const base = Math.max(0, Number(item.blastDamage) || 0), damage = avoided ? Math.floor(base / 2) : base;
+  return calculateDamage(0, 0, damage, Math.max(0, Number(armor) || 0));
+}
+function blastBonuses(item, avoided = false) {
+  const bonuses = normalizeBonuses(item.bonuses);
+  if (!avoided) return bonuses;
+  const half = (rows2) => Object.fromEntries(Object.entries(rows2 || {}).map(([key, value]) => [key, Math.trunc(value / 2)]).filter(([, value]) => value));
+  return { ...bonuses, attributes: half(bonuses.attributes), skills: half(bonuses.skills) };
+}
+var hasBlastEffect = (item) => {
+  const b = normalizeBonuses(item.bonuses);
+  return Object.keys(b.attributes).length > 0 || Object.keys(b.skills).length > 0;
+};
+async function blastTargets(center, tokens, radiusMeters, measure) {
+  const hits = [];
+  for (const token of tokens) {
+    const meters = await measure(center, token);
+    if (Number.isFinite(meters) && meters <= radiusMeters) hits.push({ token, meters });
+  }
+  return hits.sort((a, b) => a.meters - b.meters);
+}
+
+// fieldDrafts.js
+function createFieldDrafts() {
+  const tokens = /* @__PURE__ */ new Map();
+  let revision = 0;
+  return {
+    set(tokenId, key, value) {
+      if (!tokens.has(tokenId)) tokens.set(tokenId, /* @__PURE__ */ new Map());
+      const draft2 = { value, revision: ++revision };
+      tokens.get(tokenId).set(key, draft2);
+      return draft2;
+    },
+    get(tokenId, key) {
+      return tokens.get(tokenId)?.get(key);
+    },
+    finish(tokenId, key, draft2) {
+      const rows2 = tokens.get(tokenId);
+      if (rows2?.get(key) !== draft2) return;
+      rows2.delete(key);
+      if (!rows2.size) tokens.delete(tokenId);
+    },
+    clear(tokenId) {
+      tokens.delete(tokenId);
+    }
+  };
+}
+function createTokenWriteQueue() {
+  const pending = /* @__PURE__ */ new Map();
+  return (tokenId, write) => {
+    const task = (pending.get(tokenId) || Promise.resolve()).catch(() => {
+    }).then(write);
+    pending.set(tokenId, task);
+    const cleanup = () => {
+      if (pending.get(tokenId) === task) pending.delete(tokenId);
+    };
+    task.then(cleanup, cleanup);
+    return task;
+  };
+}
+
+// targetDistance.js
+function distanceLabel(cells, scale) {
+  if (!Number.isFinite(cells) || cells < 0) throw new Error("Distance is unavailable.");
+  const digits = Math.max(0, Math.min(5, Number(scale?.parsed?.digits) || 0)), multiplier = Number(scale?.parsed?.multiplier) || 1;
+  const format = (n2, d, min = 0) => Number(n2.toFixed(d)).toLocaleString("en-US", { minimumFractionDigits: min, maximumFractionDigits: d, useGrouping: false });
+  const unit = String(scale?.parsed?.unit || "");
+  return format(cells, 2) + " cells" + (unit ? " \xB7 " + format(cells * multiplier, digits, digits) + unit : "");
+}
+function createTargetDistance({ OBR: OBR2, buildRuler: buildRuler2, onRead, context = "main" }) {
+  const key = "com.codex.body-hp/target-distance", id = crypto.randomUUID();
+  let request = 0, generation = 0, timer = null, latest2 = null, added = false, chain = Promise.resolve(), scalePromise = null;
+  const cache = /* @__PURE__ */ new Map();
+  const initialize = OBR2.scene.local.getItems().then((items) => {
+    const ids = items.filter((i) => i.metadata?.[key] === context).map((i) => i.id);
+    if (ids.length) return OBR2.scene.local.deleteItems(ids);
+  }).catch(() => {
+  });
+  const center = async (target) => target.id ? (await OBR2.scene.items.getItemBounds([target.id])).center : target;
+  async function read(source, target) {
+    const cacheKey = JSON.stringify([source.id, source.position, source.scale, source.rotation, source.grid, source.image?.width, source.image?.height, target.id, target.position || target, target.scale, target.rotation, target.grid, target.image?.width, target.image?.height]);
+    if (!cache.has(cacheKey)) {
+      if (cache.size >= 32) cache.clear();
+      const promise = (async () => {
+        const [from, to, scale] = await Promise.all([center(source), center(target), scalePromise ?? (scalePromise = OBR2.scene.grid.getScale())]);
+        const cells = await OBR2.scene.grid.getDistance(from, to);
+        return { sourceId: source.id, targetId: target.id || "", from, to, cells, meters: distanceMeters(cells, scale), label: distanceLabel(cells, scale) };
+      })();
+      cache.set(cacheKey, promise);
+      promise.catch(() => {
+        if (cache.get(cacheKey) === promise) cache.delete(cacheKey);
+      });
+    }
+    return cache.get(cacheKey);
+  }
+  const publish = async (source, target, preview, epoch) => {
+    const current2 = ++request;
+    try {
+      const reading = await read(source, target);
+      if (epoch !== generation || current2 !== request) return preview ? null : reading;
+      onRead(reading);
+      if (preview) {
+        chain = chain.catch(() => {
+        }).then(async () => {
+          await initialize;
+          if (epoch !== generation || current2 !== request) return;
+          if (!added) {
+            const ruler = buildRuler2().id(id).name("Odyssey target distance").startPosition(reading.from).endPosition(reading.to).measurement(reading.label).variant("DASHED").layer("RULER").locked(true).disableHit(true).metadata({ [key]: context }).build();
+            await OBR2.scene.local.addItems([ruler]);
+            added = true;
+          } else await OBR2.scene.local.updateItems([id], (items) => {
+            if (epoch === generation && current2 === request && items[0]) {
+              items[0].startPosition = reading.from;
+              items[0].endPosition = reading.to;
+              items[0].measurement = reading.label;
+            }
+          }, true);
+        });
+        await chain;
+      }
+      return reading;
+    } catch {
+      if (epoch === generation && current2 === request) onRead(null);
+      return null;
+    }
+  };
+  return {
+    preview(source, target) {
+      latest2 = { source, target };
+      if (timer) return;
+      const epoch = generation;
+      timer = setTimeout(() => {
+        timer = null;
+        const next = latest2;
+        if (next) void publish(next.source, next.target, true, epoch);
+      }, 80);
+    },
+    measure(source, target) {
+      return publish(source, target, false, generation);
+    },
+    invalidate() {
+      generation++;
+      request++;
+      cache.clear();
+      scalePromise = null;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      if (latest2) this.preview(latest2.source, latest2.target);
+    },
+    async clear() {
+      generation++;
+      request++;
+      latest2 = null;
+      if (timer) {
+        clearTimeout(timer);
+        timer = null;
+      }
+      chain = chain.catch(() => {
+      }).then(async () => {
+        await initialize;
+        if (added) {
+          await OBR2.scene.local.deleteItems([id]);
+          added = false;
+        }
+      });
+      await chain.catch(() => {
+      });
+    }
+  };
+}
+
+// ui/combatLayout.js
+function arrangeCombatPanels(root = document) {
+  for (const panel of root.querySelectorAll("[data-combat-layout]:not([data-combat-arranged])")) {
+    panel.dataset.combatArranged = "true";
+    const kind = panel.dataset.combatLayout;
+    const grid = document.createElement("div");
+    grid.className = "od-combat-grid";
+    const cards = ["Weapon & skill", kind === "manual" ? "Manual defense" : "Target", "Action"].map((title) => {
+      const card = document.createElement("section");
+      card.className = "od-combat-card";
+      const heading = document.createElement("div");
+      heading.className = "od-combat-title";
+      heading.textContent = title;
+      card.append(heading);
+      grid.append(card);
+      return card;
+    });
+    for (const field of [...panel.querySelectorAll("label.field-stack")]) {
+      const control = field.querySelector("[data-attack-field],[data-manual-attack-field],input,select,button,[id],.combat-value");
+      const key = control?.dataset.attackField || control?.dataset.manualAttackField || control?.id || control?.dataset.action || "";
+      const isWeapon = ["skill", "weaponName", "weaponDamage", "ammoId", "rounds", "attackSourceName", "attackSkill", "weaponAccuracy"].includes(key) || field.querySelector("[data-weapon-accuracy-display]");
+      const isTarget = ["distanceMeters", "targetPart", "targetName", "targetTokenId", "pick-attack-target", "pickTargetBtn", "clearTargetBtn", "manualArmor", "manualParry"].includes(key) || field.querySelector(".combat-value:not([data-weapon-accuracy-display])");
+      cards[isWeapon ? 0 : isTarget ? 1 : 2].append(field);
+    }
+    for (const hidden of [...panel.querySelectorAll('input[type="hidden"]')]) cards[1].append(hidden);
+    for (const note of [...panel.querySelectorAll(".combat-notes")]) cards[2].append(note);
+    const notes = [...panel.querySelectorAll(":scope > .muted")];
+    if (notes.length) {
+      const details2 = document.createElement("details");
+      details2.className = "combat-notes";
+      const summary = document.createElement("summary");
+      summary.textContent = "Attack rules";
+      details2.append(summary, ...notes);
+      cards[2].append(details2);
+    }
+    const footer = document.createElement("div");
+    footer.className = "od-combat-footer";
+    const attack = panel.querySelector('[data-action="perform-attack"],[data-action="perform-manual-attack"],#environmentAttackBtn');
+    const pick = cards[1].querySelector('[data-action="pick-attack-target"],#pickTargetBtn');
+    const wide = (button, label) => {
+      button.classList.remove("od-icon-button");
+      button.classList.add("od-wide-action");
+      button.textContent = label;
+      button.title = label;
+      button.setAttribute("aria-label", label);
+      footer.append(button);
+    };
+    if (attack) wide(attack, kind === "manual" ? "No Target Attack" : "Attack");
+    if (pick) {
+      const field = pick.closest("label");
+      wide(pick, /cancel/i.test(pick.textContent || pick.title) ? "Cancel Target Pick" : "Pick Target On Map");
+      field?.remove();
+    }
+    for (const obsolete of [...panel.querySelectorAll(":scope > .combat-action,:scope > .row")]) obsolete.remove();
+    for (const obsolete of [...panel.querySelectorAll(":scope > .combat-form-grid,:scope > .combat-modifiers")]) obsolete.remove();
+    panel.append(grid, footer);
+    panel.classList.add("od-combat-panel");
+  }
+}
+
+// ui/tooltips.js
+function installTooltips() {
+  const tip = document.createElement("div");
+  tip.className = "od-tooltip";
+  tip.id = "od-hover-tooltip";
+  tip.setAttribute("role", "tooltip");
+  tip.setAttribute("popover", "manual");
+  document.body.append(tip);
+  let active = null;
+  const hide = () => {
+    tip.classList.remove("visible");
+    active?.removeAttribute("aria-describedby");
+    active = null;
+  };
+  const show = (node) => {
+    hide();
+    const text2 = node.dataset.descriptionText || node.dataset.tooltip || node.getAttribute("title") || node.getAttribute("aria-label");
+    if (!text2) return;
+    active = node;
+    tip.textContent = text2;
+    node.setAttribute("aria-describedby", tip.id);
+    const host = node.closest("dialog[open]") || document.body;
+    if (tip.matches(":popover-open")) tip.hidePopover();
+    if (tip.parentElement !== host) host.append(tip);
+    tip.showPopover();
+    const r = node.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(r.left, innerWidth - 328)) + "px";
+    tip.style.top = Math.max(8, Math.min(r.bottom + 7, innerHeight - tip.offsetHeight - 8)) + "px";
+    requestAnimationFrame(() => {
+      if (active === node) tip.classList.add("visible");
+    });
+  };
+  document.addEventListener("pointerover", (e) => {
+    const node = e.target.closest?.("button,[data-tooltip]");
+    if (node && node !== active && !node.contains(e.relatedTarget)) show(node);
+  });
+  document.addEventListener("pointerout", (e) => {
+    if (active && !active.contains(e.relatedTarget)) hide();
+  });
+  document.addEventListener("focusin", (e) => {
+    const node = e.target.closest?.("button,[data-tooltip]");
+    if (node) show(node);
+  });
+  document.addEventListener("focusout", hide);
+  document.addEventListener("pointerdown", hide);
+  document.addEventListener("scroll", hide, true);
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") hide();
+  });
+  new MutationObserver(() => {
+    if (active && !active.isConnected) hide();
+  }).observe(document.body, { childList: true, subtree: true });
+}
+
+// ui/compactButtons.js
+var paths = {
+  info: "M12 11v6 M12 7h.01 M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0",
+  plus: "M12 5v14M5 12h14",
+  close: "m6 6 12 12M18 6 6 18",
+  edit: "m4 16-1 5 5-1L20 8l-4-4Z M14 6l4 4",
+  save: "M5 3h13l3 3v15H3V3Z M7 3v6h10V3 M7 21v-8h10v8",
+  refresh: "M20 7v5h-5M4 17v-5h5 M5 8a8 8 0 0 1 13-3l2 3 M19 16a8 8 0 0 1-13 3l-2-3",
+  target: "M12 2v4m0 12v4M2 12h4m12 0h4 M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M12 10v4m-2-2h4",
+  download: "M12 3v12m-5-5 5 5 5-5 M4 16v5h16v-5",
+  upload: "M12 16V4m-5 5 5-5 5 5 M4 16v5h16v-5",
+  cloud: "M6 18a4 4 0 0 1-1-8 7 7 0 0 1 13-1 5 5 0 0 1 0 9Z M12 10v8m-3-3 3 3 3-3",
+  shield: "m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6Z",
+  dice: "M4 4h16v16H4Z M8 8h.01 M16 8h.01 M12 12h.01 M8 16h.01 M16 16h.01",
+  attack: "m4 3 16 17m0-17L4 20 M3 15l6 6m6-18 6 6",
+  heal: "M9 3h6v6h6v6h-6v6H9v-6H3V9h6Z",
+  book: "M3 4h7l2 2 2-2h7v15h-7l-2 2-2-2H3Z M12 6v15",
+  play: "m8 4 12 8-12 8Z",
+  box: "m3 7 9-4 9 4v13H3Z M3 7l9 4 9-4 M12 11v9",
+  window: "M3 3h18v18H3Z M3 8h18 M8 8v13",
+  copy: "M8 8h13v13H8Z M16 8V3H3v13h5"
+};
+function iconFor(text2) {
+  if (/description/i.test(text2)) return "info";
+  if (/throw/i.test(text2)) return "target";
+  if (/detonate/i.test(text2)) return "attack";
+  if (/cancel|clear|remove|delete|unequip|detach|close/i.test(text2)) return "close";
+  if (/edit|rename|set rounds|set magazine/i.test(text2)) return "edit";
+  if (/duplicate/i.test(text2)) return "copy";
+  if (/export|empty to|load from/i.test(text2)) return "download";
+  if (/import/i.test(text2)) return "upload";
+  if (/account/i.test(text2)) return "cloud";
+  if (/save/i.test(text2)) return "save";
+  if (/add|new|^\+/i.test(text2)) return "plus";
+  if (/reload|refresh|rebuild|fill|sync/i.test(text2)) return "refresh";
+  if (/select|pick|target|focus/i.test(text2)) return "target";
+  if (/roll|d100|dice/i.test(text2)) return "dice";
+  if (/attack|resolve/i.test(text2)) return "attack";
+  if (/heal|repair/i.test(text2)) return "heal";
+  if (/equip/i.test(text2)) return "shield";
+  if (/template/i.test(text2)) return "book";
+  if (/hud|window|open/i.test(text2)) return "window";
+  if (/use|apply/i.test(text2)) return "play";
+  return "box";
+}
+function installCompactButtons() {
+  installTooltips();
+  const enhance = () => {
+    for (const button of document.querySelectorAll("button")) {
+      if (button.matches(".cp-attr,.cp-skill-card,.list-item,.od-wide-action,.od-wound-button") || button.querySelector("[data-compact-icon]")) continue;
+      const text2 = button.textContent.trim();
+      if (!text2 || text2.length <= 2) continue;
+      button.title = text2;
+      button.setAttribute("aria-label", text2);
+      button.classList.add("od-icon-button");
+      button.innerHTML = `<svg data-compact-icon viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[iconFor(text2)]}"></path></svg>`;
+    }
+  };
+  let scheduled = false;
+  new MutationObserver(() => {
+    if (scheduled) return;
+    scheduled = true;
+    queueMicrotask(() => {
+      scheduled = false;
+      enhance();
+    });
+  }).observe(document.body, { childList: true, subtree: true, characterData: true });
+  enhance();
+}
+
+// transfer.js
+var TRANSFERABLE_TYPES = ["item", "ammo", "magazine", "weapon-melee", "weapon-ranged"];
+var sameAmmo = (a, b) => a.name === b.name && a.damage === b.damage && a.penetration === b.penetration && (a.description || "") === (b.description || "");
+function ammoFor(from, to, ammoId) {
+  const source = from.ammunition.find((a) => a.id === ammoId);
+  if (!source) return "";
+  let found = to.ammunition.find((a) => sameAmmo(a, source));
+  if (!found) {
+    if (to.ammunition.length >= 200) throw new Error("Receiver has too many ammo types.");
+    found = { ...structuredClone(source), id: newId(), quantity: 0 };
+    to.ammunition.push(found);
+  }
+  return found.id;
+}
+var uniqueName = (taken, name) => {
+  if (!taken.has(name)) return name;
+  for (let n2 = 2; ; n2++) {
+    const next = `${name} (${n2})`;
+    if (!taken.has(next)) return next;
+  }
+};
+function dropMagazineRefs(o, id) {
+  const removed = o.inventory.magazines.find((m) => m.id === id);
+  const replacement = removed && o.inventory.magazines.find((m) => m.id !== id && m.name === removed.name && m.capacity === removed.capacity);
+  o.inventory.magazines = o.inventory.magazines.filter((m) => m.id !== id);
+  for (const w of o.weapons.ranged) if (Array.isArray(w.acceptedMagazineIds)) w.acceptedMagazineIds = [...new Set(w.acceptedMagazineIds.flatMap((m) => m === id ? replacement ? [replacement.id] : [] : [m]))];
+}
+var takeMagazine = (from, to, mag) => {
+  const copy = { ...structuredClone(mag), id: newId(), loadedAmmoId: mag.loaded ? ammoFor(from, to, mag.loadedAmmoId) : "" };
+  if (!copy.loadedAmmoId) copy.loaded = 0;
+  return copy;
+};
+function transferEntry(source, target, type, id, quantity = 1) {
+  if (!source || !target || source === target) throw new Error("Choose a different character.");
+  if (!TRANSFERABLE_TYPES.includes(type)) throw new Error("This entry cannot be transferred.");
+  const from = source.odyssey, to = target.odyssey;
+  if (from.vehicle?.enabled || to.vehicle?.enabled) throw new Error("Vehicles cannot give or receive items.");
+  quantity = Number(quantity);
+  if (!Number.isInteger(quantity) || quantity < 1) throw new Error("Quantity must be a whole number of at least 1.");
+  if (type === "item") {
+    const item = from.inventory.items.find((i) => i.id === id);
+    if (!item) throw new Error("Item no longer exists.");
+    if (item.equippedPart) throw new Error("Unequip the item before giving it away.");
+    if (quantity > item.quantity) throw new Error("Not enough units to give.");
+    if (to.inventory.items.length >= 1e3) throw new Error("Receiver inventory is full.");
+    const newItemId = newId();
+    to.inventory.items.push({ ...structuredClone(item), id: newItemId, quantity, equippedPart: "", previousArmor: 0, legacyEquipment: false });
+    item.quantity -= quantity;
+    if (!item.quantity) from.inventory.items = from.inventory.items.filter((i) => i !== item);
+    to.inventory = normalizeInventory(to.inventory, to.weapons.ranged, newItemId, to.skillLabels);
+    return { name: item.name, quantity };
+  }
+  if (type === "ammo") {
+    const ammo = from.ammunition.find((a) => a.id === id);
+    if (!ammo) throw new Error("Ammunition no longer exists.");
+    if (quantity > ammo.quantity) throw new Error("Not enough rounds in reserve.");
+    const receiverId = ammoFor(from, to, id), receiver = to.ammunition.find((a) => a.id === receiverId);
+    if (receiver.quantity + quantity > 999999) throw new Error("Receiver ammo reserve is full.");
+    receiver.quantity += quantity;
+    ammo.quantity -= quantity;
+    return { name: ammo.name, quantity };
+  }
+  if (type === "magazine") {
+    const mag = from.inventory.magazines.find((m) => m.id === id);
+    if (!mag) throw new Error("Magazine no longer exists.");
+    if (from.weapons.ranged.some((w) => w.magazineId === id)) throw new Error("Detach the magazine from its weapon first.");
+    if (to.inventory.magazines.length >= 1e3) throw new Error("Receiver magazine limit reached.");
+    to.inventory.magazines.push(takeMagazine(from, to, mag));
+    dropMagazineRefs(from, id);
+    return { name: mag.name, quantity: 1 };
+  }
+  const kind = type.slice(7), index = from.weapons[kind].findIndex((w, i) => (w.id || String(i)) === id);
+  if (index < 0) throw new Error("Weapon no longer exists.");
+  if (to.weapons[kind].length >= 20) throw new Error("Receiver weapon limit is 20 per type.");
+  const weapon = from.weapons[kind][index], copy = structuredClone(weapon);
+  copy.id = newId();
+  copy.name = uniqueName(new Set([...to.weapons.melee, ...to.weapons.ranged].map((w) => w.name)), weapon.name);
+  if (kind === "ranged") {
+    const mag = weapon.acceptsMagazines === false ? null : from.inventory.magazines.find((m) => m.id === weapon.magazineId);
+    if (mag && to.inventory.magazines.length >= 1e3) throw new Error("Receiver magazine limit reached.");
+    copy.ammoIds = [...new Set((weapon.ammoIds || []).map((a) => ammoFor(from, to, a)).filter(Boolean))];
+    copy.loadedAmmoId = weapon.loaded && weapon.loadedAmmoId ? ammoFor(from, to, weapon.loadedAmmoId) : "";
+    if (!copy.loadedAmmoId && weapon.acceptsMagazines === false) copy.loaded = 0;
+    if (weapon.acceptsMagazines !== false) {
+      const carried = mag ? takeMagazine(from, to, mag) : null;
+      if (carried) to.inventory.magazines.push(carried);
+      Object.assign(copy, { magazineId: carried?.id || "", loaded: carried?.loaded || 0, loadedAmmoId: carried?.loadedAmmoId || "" });
+      if (Array.isArray(weapon.acceptedMagazineIds)) copy.acceptedMagazineIds = carried ? [carried.id] : [];
+      if (carried?.loadedAmmoId && Array.isArray(weapon.acceptedMagazineIds)) copy.ammoIds = [carried.loadedAmmoId];
+    }
+    if (mag) dropMagazineRefs(from, mag.id);
+  }
+  to.weapons[kind].push(copy);
+  from.weapons[kind].splice(index, 1);
+  to.inventory = normalizeInventory(to.inventory, to.weapons.ranged, "", to.skillLabels);
+  return { name: weapon.name, quantity: 1 };
+}
+function orderRecipients(source, tokens) {
+  const at = (t) => t?.position || { x: 0, y: 0 }, from = at(source);
+  const distance = (t) => Math.hypot(at(t).x - from.x, at(t).y - from.y);
+  return tokens.map((token, index) => ({ token, index, distance: distance(token) })).sort((a, b) => a.distance - b.distance || a.index - b.index).map((row) => row.token);
+}
+
+// ui/descriptions.js
+var escape = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+var descriptionButton = (title, text2) => '<button type="button" class="cp-info" data-description-title="' + escape(title) + '" data-description-text="' + escape(text2 || "No description yet.") + '" aria-label="Description: ' + escape(title) + '" title="Show description">i</button>';
+function installDescriptions() {
+  document.addEventListener("click", (event) => {
+    const node = event.target.closest?.("[data-description-title]");
+    if (!node) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const dialog = document.createElement("dialog");
+    dialog.className = "od-dialog od-description-dialog";
+    const title = document.createElement("h2"), body = document.createElement("p"), close = document.createElement("button");
+    title.textContent = node.dataset.descriptionTitle;
+    body.textContent = node.dataset.descriptionText || "No description yet.";
+    close.textContent = "Close";
+    close.type = "button";
+    close.setAttribute("aria-label", "Close description");
+    close.dataset.descriptionClose = "";
+    const finish = () => {
+      dialog.close();
+      dialog.remove();
+    };
+    close.onclick = finish;
+    dialog.addEventListener("cancel", (event2) => {
+      event2.preventDefault();
+      finish();
+    });
+    dialog.append(title, body, close);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+// ui/characterView.js
+var esc2 = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+var bonusText = (b) => [...Object.entries(b?.attributes || {}), ...Object.entries(b?.skills || {}), ...RANGE_BANDS.filter(([key]) => b?.rangeReduction?.[key]).map(([key, label]) => [label.split(" \xB7 ")[0] + " relief", b.rangeReduction[key]])].map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(" \xB7 ");
+function attributeCards(o, fields, editable) {
+  return `<div class="cp-screen"><div class="cp-row cp-roll-options"><label>Roll modifier <input type="number" value="0" data-profile-modifier="attribute" aria-label="Characteristic roll modifier"></label></div><div class="cp-attrs">${fields.map(([k, label]) => {
+    const delta = o.modifiers?.attributes?.[k] || 0;
+    return `<div class="cp-attr-wrap"><button type="button" class="cp-attr" data-action="profile-roll-char" data-attribute="${esc2(k)}" aria-label="Roll ${esc2(label)}"><span class="cp-attr-val">${o.attributes[k] ?? 0}</span><span class="cp-attr-code">${esc2(label)}</span>${delta ? `<span class="cp-mod ${delta > 0 ? "good" : "bad"}">${delta > 0 ? "+" : ""}${delta}</span>` : ""}</button>${editable ? `<label class="cp-edit-value">Base <input type="number" min="0" max="20" value="${o.baseAttributes?.[k] ?? o.attributes[k] ?? 0}" data-action="set-odyssey-attribute" data-attribute="${esc2(k)}" aria-label="Edit ${esc2(label)}"></label>` : ""}</div>`;
+  }).join("")}</div></div>`;
+}
+function skillCards(o, groups, editable) {
+  const passives = Object.entries(ARMOR_TRAINING).filter(([k]) => Object.hasOwn(o.skills, k) && (editable || o.skills[k] === 1));
+  const skillRow = ([k, value]) => {
+    const name = o.skillLabels[k] || k, perks = o.skillPerks[k] || [], mod = o.modifiers?.skills?.[k] || 0;
+    const relief = RANGE_BANDS.filter(([band]) => o.skillRangeReduction?.[k]?.[band]).map(([band, label]) => '<span class="cp-pill">' + esc2(label.split(" \xB7 ")[0]) + " relief " + o.skillRangeReduction[k][band] + "</span>").join("");
+    return '<div class="cp-skill-wrap"><div class="cp-skill-row"><button class="cp-card cp-skill-card" type="button" data-action="profile-roll-skill" data-skill="' + esc2(k) + '" aria-label="Roll ' + esc2(name) + '"><span><b>' + esc2(name) + "</b>" + (o.skillStrengthBonuses[k] ? '<span class="cp-pill">STR</span>' : "") + relief + '</span><span class="cp-skill-level"><span class="cp-pips">' + Array.from({ length: 10 }, (_, i) => '<i class="cp-pip ' + (i < value ? "on" : "") + '"></i>').join("") + "</span><strong>" + value + "/10</strong>" + (mod ? '<span class="cp-mod ' + (mod > 0 ? "good" : "bad") + '">' + (mod > 0 ? "+" : "") + mod + "</span>" : "") + "</span></button>" + descriptionButton(name, o.skillDescriptions?.[k]) + (editable && !o.grantedSkills?.[k] ? '<button type="button" class="cp-pencil" data-od-action="edit-skill" data-skill="' + esc2(k) + '" aria-label="Edit ' + esc2(name) + '">\u270E</button>' : "") + "</div>" + (perks.length ? '<div class="cp-perks cp-perk-descriptions">' + perks.map((p) => '<span class="cp-pill">' + esc2(p) + descriptionButton(p, o.skillPerkDescriptions?.[k]?.[p]) + "</span>").join("") + "</div>" : "") + "</div>";
+  };
+  return '<div class="cp-screen"><div class="cp-row cp-roll-options"><label>Roll modifier <input type="number" value="0" data-profile-modifier="skill" aria-label="Skill roll modifier"></label><button type="button" class="secondary" data-action="profile-random-skill">d100 vs d100</button>' + (editable ? '<button type="button" class="secondary" data-od-action="add-skill">+ Skill</button>' : "") + "</div>" + groups.filter(([, entries]) => entries.length).map(([label, entries]) => '<div class="cp-section-title">' + esc2(label) + '</div><div class="cp-list">' + entries.map(skillRow).join("") + "</div>").join("") + (passives.length ? '<div class="cp-passives cp-row"><span class="cp-muted">Armor training</span>' + passives.map(([k, label]) => '<span class="cp-pill">' + esc2(label) + " " + o.skills[k] + "</span>").join("") + (editable ? '<button type="button" class="cp-pencil" data-od-action="edit-training" aria-label="Edit armor training">\u270E</button>' : "") + "</div>" : "") + "</div>";
+}
+function effectChips(o, gm) {
+  const rows2 = o.effectRows || [];
+  return `<div class="cp-row cp-effects">${rows2.map((e) => `<span class="cp-effect" title="${esc2(bonusText(e.bonuses))}"><b>${esc2(e.name)}</b> ${esc2(bonusText(e.bonuses))}${e.duration ? ` <i>\xB7 ${esc2(e.duration)}</i>` : ""}${gm && !e.passive ? `<button type="button" data-od-action="remove-effect" data-id="${esc2(e.id)}" aria-label="Remove ${esc2(e.name)}">\xD7</button>` : ""}</span>`).join("")}${o.armorSummary?.total ? `<span class="cp-pill">${esc2(o.armorSummary.name)} \xB7 ${o.armorSummary.total} \xB7 ${o.armorSummary.trained ? "trained" : "untrained"}</span>` : ""}</div>`;
+}
+function inventoryView(tracker, gm, recipients = []) {
+  const o = tracker.odyssey, inv = o.inventory;
+  const edit = (type, id) => gm ? `<button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Edit item">\u270E</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Remove item">\xD7</button>` : "";
+  const canGive = recipients.length > 0;
+  const grip = (type, id) => !canGive ? "" : '<span class="od-grip" role="img" data-give-drag="' + type + '" data-id="' + esc2(id) + '" title="Drag onto a character to give" aria-label="Drag onto a character to give"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"></path></svg></span>';
+  const renderItem = (i) => {
+    const equipment = ["armor", "shield", "implant"].includes(i.kind), broken = i.kind !== "implant" && i.criticalMax > 0 && i.criticalDamage >= i.criticalMax;
+    const usable = ["consumable", "medical"].includes(i.kind), subtype = i.kind === "medical" ? "medkit" : i.subtype;
+    let controls = "";
+    if (equipment) {
+      const label = i.equippedPart ? '<span class="cp-muted">' + esc2(tracker.body[i.equippedPart]?.label || i.equippedPart) + "</span>" : "";
+      if (!gm && i.kind === "implant" && !i.playerRemovable) controls = label + '<span class="cp-pill">GM installation / removal only</span>';
+      else if (i.equippedPart) controls = label + '<button type="button" data-od-action="unequip" data-id="' + esc2(i.id) + '">Unequip</button>';
+      else {
+        const options = Object.entries(tracker.body).filter(([key, p]) => (gm || !p.hidden) && equipmentFits(i, key, p) && (i.kind === "implant" || !inv.items.some((other) => ["armor", "shield"].includes(other.kind) && other.equippedPart === key)));
+        controls = '<label>Slot <select data-equip-part="' + esc2(i.id) + '">' + options.map(([key, p]) => '<option value="' + esc2(key) + '">' + esc2(p.label || key) + "</option>").join("") + '</select></label><button type="button" data-od-action="equip" data-id="' + esc2(i.id) + '" ' + (!i.quantity || !options.length ? "disabled" : "") + ">Equip</button>";
+      }
+    } else if (usable) controls = '<button type="button" data-od-action="' + (subtype === "grenade" ? "throw-grenade" : "use-item") + '" data-id="' + esc2(i.id) + '" ' + (!i.quantity ? "disabled" : "") + ">" + (subtype === "grenade" ? "Throw\u2026" : "Use\u2026") + "</button>";
+    return '<article class="cp-card"><div class="cp-row">' + (i.equippedPart || !i.quantity ? "" : grip("item", i.id)) + "<b>" + esc2(i.name) + '</b><span class="cp-pill">' + esc2(usable ? subtype : i.kind) + '</span><span class="cp-pill">\xD7' + i.quantity + "</span>" + (i.armor ? '<span class="cp-pill">Armor ' + i.armor + "</span>" : "") + (i.kind === "implant" && i.criticalMax ? '<span class="cp-pill">Body HP +' + i.criticalMax + "</span>" : i.criticalMax ? '<span class="cp-pill ' + (broken ? "bad" : "") + '">Durability ' + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + "</span>" : "") + (usable && subtype === "grenade" && i.blastRadius ? '<span class="cp-pill">Blast ' + i.blastRadius + " m" + (i.blastDamage ? " \xB7 DMG " + i.blastDamage : "") + (i.effectDuration ? " \xB7 " + esc2(i.effectDuration) : "") + "</span>" : "") + (usable && i.useSkill ? '<span class="cp-pill">Use: ' + esc2(i.useSkill) + "</span>" : "") + descriptionButton(i.name, i.description) + edit("item", i.id) + "</div>" + (bonusText(i.bonuses) ? '<p class="cp-muted">' + esc2(bonusText(i.bonuses)) + "</p>" : "") + '<div class="cp-row">' + controls + "</div></article>";
+  };
+  const abilities = activeImplantAbilities(o).map(({ item, ability, key }) => '<article class="cp-card cp-row"><b>' + esc2(ability.name) + '</b><span class="cp-muted">' + esc2(item.name) + "</span>" + descriptionButton(ability.name, ability.description) + (ability.kind === "attack" ? '<span class="cp-pill">DMG ' + ability.damage + " \xB7 " + esc2(ability.skill) + '</span><button type="button" data-od-action="implant-attack" data-key="' + esc2(key) + '">Prepare attack</button>' : '<button type="button" data-od-action="activate-implant" data-id="' + esc2(item.id) + '" data-ability-id="' + esc2(ability.id) + '" ' + ((o.effects || []).some((e) => e.id === "implant-effect:" + item.id + ":" + ability.id) ? "disabled" : "") + ">Activate bonuses</button>") + "</article>").join("");
+  const equippedItems = inv.items.filter((i) => i.equippedPart).map(renderItem).join("");
+  const items = groupNamedItems(inv.items.filter((i) => !i.equippedPart)).map((rows2) => rows2.length === 1 ? renderItem(rows2[0]) : '<details class="cp-card od-named-group"><summary>' + esc2(rows2[0].name) + " \xB7 \xD7" + rows2.reduce((sum, i) => sum + i.quantity, 0) + " \xB7 " + rows2.length + " variants</summary>" + rows2.map(renderItem).join("") + "</details>").join("");
+  const ammo = o.ammunition.map((a) => `<article class="cp-card cp-row">${a.quantity ? grip("ammo", a.id) : ""}<b>${esc2(a.name)}</b><span class="cp-pill">Ammo \xD7${a.quantity}</span><span class="cp-muted">DMG ${a.damage} \xB7 AP ${a.penetration}</span>${descriptionButton(a.name, a.description)}${edit("ammo", a.id)}</article>`).join("");
+  const mags = inv.magazines.map((m) => {
+    const w = o.weapons.ranged.find((w2) => w2.magazineId === m.id), a = o.ammunition.find((a2) => a2.id === m.loadedAmmoId);
+    return `<article class="cp-card"><div class="cp-row">${w ? "" : grip("magazine", m.id)}<b>${esc2(m.name)}</b><span class="cp-pill">Magazine ${m.loaded}/${m.capacity}</span><span class="cp-muted">${esc2(a?.name || "Empty")}${w ? " \xB7 " + esc2(w.name) : ""}</span>${gm ? `<button type="button" class="secondary" data-od-action="set-mag-rounds" data-id="${esc2(m.id)}">GM \xB7 Set rounds\u2026</button>` : ""}${descriptionButton(m.name, m.description)}${edit("magazine", m.id)}</div>${gm && !w ? `<div class="cp-row"><select aria-label="Magazine ammunition" data-mag-ammo="${esc2(m.id)}">${o.ammunition.map((a2) => `<option value="${esc2(a2.id)}">${esc2(a2.name)} (${a2.quantity})</option>`).join("")}</select><button type="button" data-od-action="fill-mag" data-id="${esc2(m.id)}">Fill</button><button type="button" data-od-action="empty-mag" data-id="${esc2(m.id)}">Empty to reserve</button></div>` : ""}</article>`;
+  }).join("");
+  const weapons = ["melee", "ranged"].flatMap((kind) => o.weapons[kind].map((w, index) => {
+    let controls = "";
+    if (gm && kind === "ranged") {
+      if (w.acceptsMagazines !== false) {
+        const compatible = inv.magazines.filter((m) => m.id === w.magazineId || !o.weapons.ranged.some((x) => x.magazineId === m.id) && magazineCompatible(o, w, m));
+        controls = '<div class="cp-row"><label>Magazine<select data-weapon-mag="' + index + '"><option value="">Detached</option>' + compatible.map((m) => '<option value="' + esc2(m.id) + '" ' + (m.id === w.magazineId ? "selected" : "") + ">" + esc2(m.name) + " \xB7 " + m.loaded + "/" + m.capacity + "</option>").join("") + '</select></label><button type="button" data-od-action="mount-mag" data-index="' + index + '">Apply magazine</button></div>';
+      } else controls = '<div class="cp-row"><label>Ammo<select data-reload-kind="' + index + '">' + o.ammunition.filter((a) => w.ammoIds.includes(a.id)).map((a) => '<option value="' + esc2(a.id) + '" ' + (a.id === w.loadedAmmoId ? "selected" : "") + ">" + esc2(a.name) + " (" + a.quantity + ")</option>").join("") + '</select></label><button type="button" data-od-action="reload-weapon" data-index="' + index + '">Reload built-in magazine</button></div>';
+    }
+    return '<article class="cp-card"><div class="cp-row">' + grip("weapon-" + kind, w.id || String(index)) + "<b>" + esc2(w.name) + '</b><span class="cp-pill">' + esc2(kind === "ranged" ? weaponCategoryLabel(w.weaponCategory) : kind) + '</span><span class="cp-muted">ACC ' + w.accuracy + (kind === "melee" ? " \xB7 DMG " + w.damage : " \xB7 " + (w.acceptsMagazines === false ? "Built-in " : "Magazine ") + w.loaded + "/" + w.capacity) + "</span>" + (Object.keys(w.rangeReduction || {}).length ? '<span class="cp-muted">' + esc2(bonusText({ rangeReduction: w.rangeReduction })) + "</span>" : "") + descriptionButton(w.name, w.description) + edit("weapon-" + kind, w.id || String(index)) + "</div>" + controls + "</article>";
+  }));
+  const group = (label, html) => html ? `<div class="cp-section-title">${label}</div><div class="cp-list">${html}</div>` : "";
+  return `<div class="cp-screen">${gm ? '<div class="cp-row"><button type="button" data-od-action="add-item">+ Item</button><button type="button" data-od-action="open-item-pool">Campaign item pool</button></div>' : ""}${group("Implant abilities", abilities)}${group("Equipped", equippedItems)}${group("Items", items)}${group("Weapons", weapons.join(""))}${group("Ammunition", ammo)}${group("Magazines", mags)}${!equippedItems && !items && !ammo && !mags && !weapons.length ? '<p class="cp-muted">Inventory is empty.</p>' : ""}</div>`;
+}
+function templatesView(library, gm) {
+  if (!gm) return "";
+  return `<div class="cp-screen cp-templates"><div class="cp-section-title">Character Templates</div><p class="cp-muted">Templates are saved in this browser. Export JSON for backup, or save a library scene to your Owlbear account. Account save opens the Assets folder picker; it creates a snapshot.</p><div class="cp-row"><button type="button" data-od-action="save-template">Save character as template</button><button type="button" data-od-action="export-library">Export JSON</button><button type="button" data-od-action="import-library">Import JSON</button><button type="button" data-od-action="account-save">Save to account</button><button type="button" data-od-action="account-load">Load from account</button></div><div class="cp-list">${library.templates.map((t) => `<article class="cp-card cp-row"><b>${esc2(t.name)}</b>${gm ? `<button type="button" data-od-action="apply-template" data-id="${esc2(t.id)}">Apply to token\u2026</button>` : ""}<button type="button" class="secondary" data-od-action="rename-template" data-id="${esc2(t.id)}">Rename</button><button type="button" class="secondary" data-od-action="duplicate-template" data-id="${esc2(t.id)}">Duplicate</button><button type="button" class="danger" data-od-action="delete-template" data-id="${esc2(t.id)}">Remove</button></article>`).join("") || '<p class="cp-muted">No templates saved.</p>'}</div></div>`;
+}
+
+// ui/compactHud.js
+function compactHud({ token, tracker, floating, target, targetData, skills, weapons, draft: draft2, parts, ammunition }) {
+  return `<section class="od-hud cp-screen"><div class="cp-row"><div><span class="cp-section-title">Character</span><h3>${esc2(token.name || "Character")}</h3></div><span class="cp-pill">${Object.entries(tracker.body).filter(([k]) => !["Shield", "Special"].includes(k)).reduce((n2, [, p]) => n2 + p.current, 0)} HP</span><button type="button" data-action="${floating ? "close-character-hud" : "open-character-hud"}" class="secondary">${floating ? "Close HUD" : "Floating HUD"}</button></div><div class="od-hud-grid"><div class="cp-card"><div class="cp-section-title">Weapon & skill</div><label>Weapon<select data-hud-attack-field="weaponName">${weapons}</select></label><label>Skill<select data-hud-attack-field="skill">${skills}</select></label>${ammunition.replaceAll("data-attack-field=", "data-hud-attack-field=")}</div><div class="cp-card"><div class="cp-section-title">Target</div><div class="cp-row"><b>${esc2(target?.name || "No target selected")}</b><span data-target-distance class="od-target-distance"></span><span data-range-modifier="attack" class="od-range-readout cp-muted"></span><button type="button" data-action="pick-attack-target">Pick on map</button></div><label>Body zone<select data-hud-attack-field="targetPart">${parts.map(([key, label]) => `<option value="${esc2(key)}" ${key === draft2.targetPart ? "selected" : ""}>${esc2(label)}</option>`).join("")}</select></label><p class="cp-muted">${targetData ? "Target selected \xB7 V1 armor, Parry and damage rules" : "Select a visible target to attack."}</p></div><div class="cp-card"><div class="cp-section-title">Action</div><label>Attack bonus<input type="number" value="${Number(draft2.attackBonuses) || 0}" data-hud-attack-field="attackBonuses"></label><label>Attack penalty<input type="number" value="${Number(draft2.attackPenalties) || 0}" data-hud-attack-field="attackPenalties"></label><button type="button" data-action="perform-attack" ${!target ? "disabled" : ""}>Attack</button></div></div><p class="cp-muted" role="status">${esc2(tracker.lastRoll?.summary || "No rolls yet.")}</p></section>`;
+}
+
+// itemPool.js
+var ITEM_POOL_PREFIX = "com.codex.body-hp/item-pool/";
+var ITEM_POOL_FORMAT = "odyssey-item-pool";
+var TYPES = /* @__PURE__ */ new Set(["item", "ammo", "magazine", "weapon-melee", "weapon-ranged"]);
+var stable2 = (value) => Array.isArray(value) ? value.map(stable2) : value && typeof value === "object" ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, stable2(value[key])])) : value;
+var blueprintText = (blueprint) => JSON.stringify(stable2(blueprint));
+var ammoDefinition = (a) => ({ name: a.name, damage: a.damage, penetration: a.penetration });
+var sameAmmo2 = (a, b) => a.name === b.name && a.damage === b.damage && a.penetration === b.penetration;
+var sameMagazine = (a, b) => a.name === b.name && a.capacity === b.capacity;
+function uniqueDefinitions(rows2, project) {
+  return [...new Map(rows2.map((row) => {
+    const value = project(row);
+    return [blueprintText(value), value];
+  })).entries()].sort(([a], [b]) => a.localeCompare(b)).map(([, value]) => value);
+}
+function captureBlueprint(tracker, type, id) {
+  const o = tracker.odyssey, entry = findInventoryEntry(tracker, type, id);
+  if (!entry) throw new Error("Item no longer exists.");
+  let values;
+  const dependencies = { ammunition: [], magazines: [] };
+  if (type === "ammo") values = { kind: "ammo", ...ammoDefinition(entry), quantity: 1 };
+  else if (type === "magazine") values = { kind: "magazine", name: entry.name, quantity: 1, capacity: entry.capacity, loaded: 0, loadedAmmoId: "" };
+  else if (type.startsWith("weapon-")) {
+    const kind = type.slice(7);
+    values = { kind: "weapon", weaponKind: kind, name: entry.name, accuracy: entry.accuracy, damage: entry.damage, ...kind === "ranged" && entry.weaponCategory ? { weaponCategory: entry.weaponCategory } : {}, ...kind === "ranged" && Object.values(entry.rangeReduction || {}).some(Boolean) ? { rangeReduction: structuredClone(entry.rangeReduction) } : {} };
+    if (kind === "ranged") {
+      values.acceptsMagazines = entry.acceptsMagazines !== false;
+      values.loaded = 0;
+      values.loadedAmmoId = "";
+      values.magazineId = "";
+      if (values.acceptsMagazines) {
+        let magazines = o.inventory.magazines.filter((m) => m.id === entry.magazineId || magazineCompatible(o, entry, m));
+        if (!magazines.length && entry.capacity) magazines = [{ name: entry.name + " magazine", capacity: entry.capacity }];
+        dependencies.magazines = uniqueDefinitions(magazines, (m) => ({ name: m.name, capacity: m.capacity })).map((m, index) => ({ id: "mag-" + index, ...m }));
+        values.acceptedMagazineIds = dependencies.magazines.map((m) => m.id);
+      } else {
+        dependencies.ammunition = uniqueDefinitions(o.ammunition.filter((a) => entry.ammoIds.includes(a.id)), ammoDefinition).map((a, index) => ({ id: "ammo-" + index, ...a }));
+        values.capacity = entry.capacity;
+        values.ammoIds = dependencies.ammunition.map((a) => a.id);
+      }
+    }
+  } else {
+    values = {};
+    for (const key of ["kind", "name", "description", "armor", "criticalMax", "playerRemovable", "slots", "subtype", "healCritical", "abilities", "bonuses", "blastRadius", "throwRange", "blastDamage", "blastPenetration", "effectDuration"]) if (entry[key] !== void 0) values[key] = structuredClone(entry[key]);
+    values.quantity = 1;
+    values.criticalDamage = 0;
+    values.slots ?? (values.slots = [entry.slot || "any"]);
+    if (values.bonuses) {
+      const skills = {};
+      for (const [key, value] of Object.entries(values.bonuses.skills || {})) {
+        const label = o.skillLabels[key] || key;
+        skills[label] = (skills[label] || 0) + value;
+      }
+      values.bonuses.skills = skills;
+      if (values.bonuses.skillCategories) {
+        values.bonuses.skillCategories = Object.fromEntries(Object.entries(values.bonuses.skillCategories).map(([key, value]) => [o.skillLabels[key] || key, value]));
+      }
+    }
+    if (values.abilities) values.abilities = values.abilities.map((ability, index) => ({ ...ability, id: "ability-" + index, ...ability.skill ? { skill: o.skillLabels[ability.skill] || ability.skill } : {}, ...ability.bonuses ? { bonuses: { ...ability.bonuses, skills: Object.fromEntries(Object.entries(ability.bonuses.skills || {}).map(([key, value]) => [o.skillLabels[key] || key, value])) } } : {} }));
+  }
+  if (entry.useSkill) values.useSkill = String(o.skillLabels[entry.useSkill] || entry.useSkill).trim().slice(0, 80);
+  if (entry.description) values.description = String(entry.description).slice(0, 2e3);
+  return { format: "odyssey-item-blueprint", version: 1, type, values, dependencies };
+}
+function validateBlueprint(raw) {
+  if (raw?.format !== "odyssey-item-blueprint" || raw.version !== 1 || !TYPES.has(raw.type) || !raw.values || typeof raw.values.name !== "string" || !raw.values.name.trim() || raw.values.name.length > 120) throw new Error("Invalid item pool definition.");
+  if (!["item", "consumable", "medical", "tool", "resource", "armor", "shield", "implant", "ammo", "magazine", "weapon"].includes(raw.values.kind)) throw new Error("Invalid item type.");
+  const expected = raw.type.startsWith("weapon-") ? "weapon" : raw.type === "item" ? null : raw.type;
+  if (raw.type === "item" && ["weapon", "ammo", "magazine"].includes(raw.values.kind)) throw new Error("Item type does not match its definition.");
+  if (expected && raw.values.kind !== expected) throw new Error("Item type does not match its definition.");
+  for (const key of ["ammunition", "magazines"]) if (!Array.isArray(raw.dependencies?.[key]) || raw.dependencies[key].length > 200 || raw.dependencies[key].some((d) => !d || typeof d.id !== "string" || typeof d.name !== "string")) throw new Error("Invalid item dependencies.");
+  if (blueprintText(raw).length > 2e5) throw new Error("Item definition is too large.");
+  return structuredClone(raw);
+}
+async function blueprintId(blueprint) {
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(blueprintText(blueprint)));
+  return [...new Uint8Array(hash)].map((n2) => n2.toString(16).padStart(2, "0")).join("");
+}
+function poolEntries(metadata) {
+  const entries = [];
+  let errors2 = 0;
+  for (const [key, value] of Object.entries(metadata || {})) if (key.startsWith(ITEM_POOL_PREFIX) && value && !value.deleted) {
+    try {
+      entries.push({ id: key.slice(ITEM_POOL_PREFIX.length), blueprint: validateBlueprint(value.blueprint) });
+    } catch {
+      errors2++;
+    }
+  }
+  return { entries: entries.sort((a, b) => a.blueprint.values.name.localeCompare(b.blueprint.values.name)), errors: errors2 };
+}
+function parsePoolJSON(raw) {
+  if (raw?.format !== ITEM_POOL_FORMAT || raw.version !== 1 || !Array.isArray(raw.entries) || raw.entries.length > 2e3) throw new Error("Choose an Odyssey item pool JSON (version 1).");
+  return raw.entries.map(validateBlueprint);
+}
+function exportPool(entries) {
+  return { format: ITEM_POOL_FORMAT, version: 1, entries: entries.map((e) => e.blueprint) };
+}
+function copyBlueprint(tracker, raw, quantity = 1, id = newId()) {
+  const blueprint = validateBlueprint(raw), o = tracker.odyssey, values = structuredClone(blueprint.values), ammoIds = /* @__PURE__ */ new Map(), magazineIds = /* @__PURE__ */ new Map();
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 999999) throw new Error("Invalid item quantity.");
+  for (const [index, definition] of blueprint.dependencies.ammunition.entries()) {
+    let ammo = o.ammunition.find((a) => sameAmmo2(a, definition));
+    if (!ammo) {
+      if (o.ammunition.length >= 200) throw new Error("Ammunition type limit reached.");
+      ammo = { ...definition, id: id + "-ammo-" + index, quantity: 0 };
+      o.ammunition.push(ammo);
+    }
+    ammoIds.set(definition.id, ammo.id);
+  }
+  for (const [index, definition] of blueprint.dependencies.magazines.entries()) {
+    let matches = o.inventory.magazines.filter((m) => sameMagazine(m, definition));
+    if (!matches.length) {
+      const magazine = { id: id + "-mag-" + index, name: definition.name, capacity: definition.capacity, loaded: 0, loadedAmmoId: "" };
+      if (o.inventory.magazines.length >= 1e3) throw new Error("Magazine inventory is full.");
+      o.inventory.magazines.push(magazine);
+      matches = [magazine];
+    }
+    magazineIds.set(definition.id, matches.map((m) => m.id));
+  }
+  values.equippedPart = "";
+  values.previousArmor = 0;
+  values.legacyEquipment = false;
+  values.criticalDamage = 0;
+  if (blueprint.type.startsWith("weapon-")) values.weaponKind = blueprint.type.slice(7);
+  if (blueprint.type === "magazine" || blueprint.type.startsWith("weapon-")) {
+    values.loaded = 0;
+    values.loadedAmmoId = "";
+    values.magazineId = "";
+  }
+  if (values.ammoIds) values.ammoIds = values.ammoIds.map((key) => ammoIds.get(key)).filter(Boolean);
+  if (values.acceptedMagazineIds) values.acceptedMagazineIds = values.acceptedMagazineIds.flatMap((key) => magazineIds.get(key) || []);
+  if (values.bonuses?.skills) {
+    const skills = {};
+    for (const [label, value] of Object.entries(values.bonuses.skills)) {
+      const key = Object.keys(o.skills).find((key2) => key2.toLowerCase() === label.toLowerCase() || (o.skillLabels[key2] || key2).toLowerCase() === label.toLowerCase()) || label;
+      skills[key] = (skills[key] || 0) + value;
+    }
+    const categories = {};
+    for (const [label, value] of Object.entries(values.bonuses.skillCategories || {})) {
+      const key = Object.keys(o.skills).find((key2) => key2.toLowerCase() === label.toLowerCase() || (o.skillLabels[key2] || key2).toLowerCase() === label.toLowerCase()) || label;
+      categories[key] = value;
+    }
+    if (Object.keys(categories).length) values.bonuses.skillCategories = categories;
+    values.bonuses.skills = skills;
+  }
+  if (blueprint.type === "ammo") {
+    const existing = o.ammunition.find((a) => sameAmmo2(a, values));
+    if (existing) {
+      if (existing.quantity + quantity > 999999) throw new Error("Ammo reserve is full.");
+      existing.quantity += quantity;
+      return existing.id;
+    }
+  }
+  if (blueprint.type.startsWith("weapon-")) {
+    if (quantity > 20) throw new Error("Weapon limit is 20 per type.");
+    for (let i = 0; i < quantity; i++) {
+      const base = values.name;
+      let name = base, suffix = 2;
+      while ([...o.weapons.melee, ...o.weapons.ranged].some((w) => w.name === name)) name = base + " (" + suffix++ + ")";
+      saveInventoryEntry(tracker, null, { ...values, name, quantity: 1 }, i ? id + "-copy-" + i : id);
+    }
+  } else saveInventoryEntry(tracker, null, { ...values, quantity }, id);
+  return id;
+}
+var ITEM_POOL_ASSET_KEY = "com.codex.body-hp/item-pool-library";
+function poolFromScenes(scenes) {
+  const entries = /* @__PURE__ */ new Map();
+  let found = false;
+  for (const scene of scenes || []) for (const item of scene.items || []) {
+    const payload = item.metadata?.[ITEM_POOL_ASSET_KEY];
+    if (!payload) continue;
+    found = true;
+    for (const blueprint of parsePoolJSON(payload)) entries.set(blueprintText(blueprint), blueprint);
+  }
+  if (!found) throw Error("Selected scenes contain no Odyssey item pool library.");
+  if (entries.size > 2e3) throw Error("Item pool library exceeds 2000 definitions.");
+  const result = [...entries.values()];
+  if (new TextEncoder().encode(JSON.stringify(result)).length > 4 * 1024 * 1024) throw Error("Item pool library exceeds 4 MB.");
+  return result;
+}
+
+// campaignPoolStore.js
+var ITEM_POOL_CACHE_PREFIX = "odyssey.item-pool.v2:";
+var timestamp = (row) => Number.isFinite(row?.updatedAt) ? row.updatedAt : 0;
+function poolRecordWins(incoming, current2) {
+  if (!current2) return true;
+  const delta = timestamp(incoming) - timestamp(current2);
+  if (delta) return delta > 0;
+  return incoming.deleted === true && current2.deleted !== true;
+}
+function mergePoolRecords(current2, ...sources) {
+  const result = { ...current2 };
+  for (const source of sources) for (const [key, row] of Object.entries(source || {})) {
+    if (!key.startsWith(ITEM_POOL_PREFIX) || !row || typeof row !== "object") continue;
+    if (row.deleted !== true) {
+      try {
+        validateBlueprint(row.blueprint);
+      } catch {
+        continue;
+      }
+    }
+    if (poolRecordWins(row, result[key])) result[key] = structuredClone(row);
+  }
+  return result;
+}
+function createCampaignPoolStore({ room, scene, storage, roomId, requireGM, canSync, onChange }) {
+  const cacheKey = ITEM_POOL_CACHE_PREFIX + roomId, warnings = /* @__PURE__ */ new Map();
+  let records = {}, clock = 0, lastNotice = "", readRequest = 0, sceneRevision = 0;
+  const warn = (key, message) => message ? warnings.set(key, message) : warnings.delete(key);
+  let backupReadable = true;
+  try {
+    const raw = storage.getItem(cacheKey);
+    if (raw) {
+      const cache = JSON.parse(raw);
+      if (cache?.version !== 2 || !cache.records || typeof cache.records !== "object") throw Error("Invalid item pool backup.");
+      records = mergePoolRecords({}, cache.records);
+    }
+  } catch {
+    backupReadable = false;
+    warn("backup", "Browser item-pool backup could not be read; the saved copy has been kept.");
+  }
+  const backup = () => {
+    if (!backupReadable) return;
+    try {
+      const json = JSON.stringify({ version: 2, records });
+      if (new TextEncoder().encode(json).length > 4 * 1024 * 1024) throw Error("Item pool backup exceeds 4 MB.");
+      storage.setItem(cacheKey, json);
+      warn("backup", "");
+    } catch (e) {
+      warn("backup", "Browser backup failed: " + e.message + " Export JSON to keep a copy.");
+    }
+  };
+  const notify = () => {
+    const warning = [...warnings.values()].join(" "), signature = blueprintText(records) + "|" + warning;
+    if (signature !== lastNotice) {
+      lastNotice = signature;
+      onChange(structuredClone(records), warning);
+    }
+  };
+  const merge = (metadata) => {
+    records = mergePoolRecords(records, metadata);
+    for (const row of Object.values(records)) clock = Math.max(clock, timestamp(row));
+    backup();
+    notify();
+  };
+  room.onMetadataChange((metadata) => merge(metadata));
+  scene.onMetadataChange((metadata) => {
+    sceneRevision++;
+    merge(metadata);
+  });
+  let syncQueue = Promise.resolve();
+  const persist = () => {
+    const task = syncQueue.catch(() => {
+    }).then(async () => {
+      await requireGM();
+      const metadata = await scene.getMetadata(), patch = {};
+      merge(metadata);
+      for (const [key, row] of Object.entries(records)) if (poolRecordWins(row, metadata[key])) patch[key] = row;
+      if (Object.keys(patch).length) await scene.setMetadata(patch);
+      warn("sharing", "");
+      notify();
+    });
+    syncQueue = task;
+    return task;
+  };
+  async function read() {
+    const request = ++readRequest, before = sceneRevision;
+    const results = await Promise.allSettled([room.getMetadata(), scene.getMetadata()]);
+    if (request !== readRequest) return structuredClone(records);
+    if (results[0].status === "fulfilled") {
+      merge(results[0].value);
+      warn("room", "");
+    } else warn("room", "Legacy room pool could not be read: " + results[0].reason?.message);
+    if (results[1].status === "fulfilled") {
+      if (before === sceneRevision) merge(results[1].value);
+      warn("scene", "");
+    } else warn("scene", "Scene item pool could not be read: " + results[1].reason?.message);
+    if (canSync()) {
+      try {
+        await persist();
+      } catch (e) {
+        warn("sharing", "Pool sharing failed: " + e.message + " Available items are retained in this browser.");
+      }
+    }
+    backup();
+    notify();
+    return structuredClone(records);
+  }
+  scene.onReadyChange((ready) => {
+    if (ready) void read();
+  });
+  return {
+    read,
+    async write(patch) {
+      await requireGM();
+      const next = {};
+      for (const [key, row] of Object.entries(patch)) {
+        if (!key.startsWith(ITEM_POOL_PREFIX)) throw Error("Invalid pool metadata key.");
+        if (row.deleted !== true) validateBlueprint(row.blueprint);
+        next[key] = { ...structuredClone(row), updatedAt: clock = Math.max(Date.now(), clock + 1) };
+      }
+      merge(next);
+      try {
+        await persist();
+      } catch (e) {
+        warn("sharing", "Pool sharing failed: " + e.message + " Available items are retained in this browser.");
+        notify();
+        throw e;
+      }
+    },
+    refreshBackup: () => {
+      backup();
+      notify();
+    },
+    metadata: () => structuredClone(records)
+  };
+}
+
+// poolCategories.js
+var ARMOR_POOL_TIERS = ["Light Armor", "Medium Armor", "Heavy Armor", "Superheavy Armor", "Outside listed ranges"];
+var SLOTS = { Torso: ["Torso", true], torso: ["Torso", true], Head: ["Head", false], head: ["Head", false], "L.Arm": ["Left Arm", false], "left-arm": ["Left Arm", false], "R.Arm": ["Right Arm", false], "right-arm": ["Right Arm", false], "L.Leg": ["Left Leg", false], "left-leg": ["Left Leg", false], "R.Leg": ["Right Leg", false], "right-leg": ["Right Leg", false], Shield: ["Shield", false], Special: ["Special", false], other: ["Other parts", false] };
+function armorPoolTier(armor, torso = false) {
+  const limits = torso ? [20, 40, 60, 100] : [10, 20, 40, 60];
+  const index = limits.findIndex((max) => Number(armor || 0) <= max);
+  return ARMOR_POOL_TIERS[index < 0 ? 4 : index];
+}
+function poolCategoryPaths(blueprint) {
+  const v = blueprint.values;
+  if (v.kind === "armor" || v.kind === "shield" || v.kind === "implant") {
+    let slots = Array.isArray(v.slots) ? v.slots : [v.slot || "any"];
+    if (slots.includes("any")) slots = ["Torso", "Head", "L.Arm", "R.Arm", "L.Leg", "R.Leg", "other"];
+    const parts = [...new Map(slots.map((key) => {
+      const value = SLOTS[key] || [key, false];
+      return [value[0], value];
+    })).values()];
+    return parts.map(([label, torso]) => v.kind === "implant" ? ["Implants", label] : ["Armor", armorPoolTier(v.armor, torso), label]);
+  }
+  if (v.kind === "consumable" || v.kind === "medical") return [["Usables", { grenade: "Grenades", medkit: "Medkits", repairkit: "Repair kits", stim: "Stims" }[v.subtype] || "Other usables"]];
+  if (v.kind === "weapon") return [v.weaponKind === "ranged" ? ["Weapons", "Ranged", weaponCategoryLabel(v.weaponCategory)] : ["Weapons", "Melee"]];
+  return [[{ ammo: "Ammunition", magazine: "Magazines", resource: "Resources", tool: "Tools" }[v.kind] || "Other items"]];
+}
+function groupPoolEntries(entries) {
+  const root = { children: /* @__PURE__ */ new Map(), entries: /* @__PURE__ */ new Map() };
+  for (const entry of entries) for (const path of poolCategoryPaths(entry.blueprint)) {
+    let node = root;
+    for (const label of path) {
+      if (!node.children.has(label)) node.children.set(label, { label, children: /* @__PURE__ */ new Map(), entries: /* @__PURE__ */ new Map(), all: /* @__PURE__ */ new Set() });
+      node = node.children.get(label);
+      node.all.add(entry.id);
+    }
+    node.entries.set(entry.id, entry);
+  }
+  const order = ["Usables", "Resources", "Ammunition", "Magazines", "Weapons", "Armor", "Implants", "Tools", "Other items", ...ARMOR_POOL_TIERS, "Torso", "Head", "Left Arm", "Right Arm", "Left Leg", "Right Leg", "Shield", "Special", "Other parts"];
+  const result = (node) => [...node.children.values()].sort((a, b) => {
+    const ai = order.indexOf(a.label), bi = order.indexOf(b.label);
+    return (ai < 0 ? 999 : ai) - (bi < 0 ? 999 : bi) || a.label.localeCompare(b.label);
+  }).map((child) => ({ label: child.label, count: child.all.size, entries: [...child.entries.values()], children: result(child) }));
+  return result(root);
+}
+
+// ui/itemPoolView.js
+function showItemPool({ getCatalog, character, onGive, onDelete, onExport, onImport, onRefresh, onAccountSave, onAccountLoad }) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "od-dialog od-pool-dialog";
+  dialog.innerHTML = '<div class="cp-row"><h2>Campaign item pool</h2><button type="button" data-pool-close aria-label="Close item pool">\xD7</button></div><p>Give reusable items to ' + esc2(character) + '. The pool is shared in this scene and backed up in this browser for this room. Open the extension after changing scenes to restore the pool. Copied equipment is unequipped; magazines are empty.</p><div class="cp-row"><input type="search" data-pool-search placeholder="Search items" aria-label="Search item pool"><button type="button" data-pool-refresh title="Refresh item pool" aria-label="Refresh item pool">\u21BB</button><button type="button" data-pool-export>Export item pool</button><button type="button" data-pool-import>Import item pool</button><button type="button" data-pool-account-save title="Save item pool to account" aria-label="Save item pool to account">Save to account</button><button type="button" data-pool-account-load title="Load item pool from account" aria-label="Load item pool from account">Load from account</button></div><div class="cp-row"><button type="button" data-pool-expand title="Expand categories" aria-label="Expand categories">\u25BE</button><button type="button" data-pool-collapse title="Collapse categories" aria-label="Collapse categories">\u25B8</button></div><p data-pool-warning class="cp-banner err" role="alert" hidden></p><p data-pool-status role="status"></p><div class="cp-list" data-pool-list></div>';
+  document.body.append(dialog);
+  let busy = false;
+  const expanded = /* @__PURE__ */ new Map();
+  const message = dialog.querySelector("[data-pool-status]");
+  const refresh = () => {
+    const catalog = getCatalog(), search = dialog.querySelector("[data-pool-search]").value.trim().toLowerCase();
+    const warning = dialog.querySelector("[data-pool-warning]");
+    warning.hidden = !catalog.warning;
+    warning.textContent = catalog.warning || "";
+    const list = dialog.querySelector("[data-pool-list]");
+    for (const details2 of list.querySelectorAll("details[data-pool-category]")) expanded.set(details2.dataset.poolCategory, details2.open);
+    const row = (e) => {
+      const b = e.blueprint, v = b.values;
+      return '<article class="cp-card cp-row"><b>' + esc2(v.name) + '</b><span class="cp-pill">' + esc2(v.kind) + '</span><span class="cp-muted">' + esc2([v.armor ? "Armor " + v.armor : "", v.criticalMax ? "HP " + v.criticalMax : "", v.capacity ? "Capacity " + v.capacity : "", v.damage ? "DMG " + v.damage : "", v.useSkill ? "Use: " + v.useSkill : ""].filter(Boolean).join(" \xB7 ")) + "</span>" + descriptionButton(v.name, v.description) + '<button type="button" data-pool-give="' + esc2(e.id) + '" ' + (busy ? "disabled" : "") + '>Give item</button><button type="button" data-pool-delete="' + esc2(e.id) + '" class="danger" aria-label="Remove definition from pool" ' + (busy ? "disabled" : "") + ">\xD7</button></article>";
+    };
+    const rows2 = (entries) => groupNamedItems(entries, (e) => ({ ...e.blueprint.values, kind: e.blueprint.type === "item" ? e.blueprint.values.kind : e.id })).map((group) => group.length === 1 ? row(group[0]) : '<details class="cp-card od-named-group"><summary>' + esc2(group[0].blueprint.values.name) + " \xB7 " + group.length + " variants</summary>" + group.map(row).join("") + "</details>").join("");
+    if (search) {
+      const words = search.split(/\s+/);
+      const matches = catalog.entries.filter((e) => {
+        const text2 = [e.blueprint.values.name, e.blueprint.values.kind, e.blueprint.values.description || "", ...poolCategoryPaths(e.blueprint).flat()].join(" ").toLowerCase();
+        return words.every((word) => text2.includes(word));
+      });
+      list.innerHTML = rows2(matches) || '<p class="cp-muted">No matching items.</p>';
+    } else {
+      const group = (node, path = [], level = 0) => {
+        const key = JSON.stringify([...path, node.label]), open = expanded.get(key) ?? level === 0;
+        return '<details class="od-pool-category" data-pool-category="' + esc2(key) + '" ' + (open ? "open" : "") + "><summary>" + esc2(node.label) + ' <span class="cp-pill">' + node.count + '</span></summary><div class="od-pool-category-body">' + rows2(node.entries) + node.children.map((child) => group(child, [...path, node.label], level + 1)).join("") + "</div></details>";
+      };
+      list.innerHTML = groupPoolEntries(catalog.entries).map((node) => group(node)).join("") || '<p class="cp-muted">The campaign item pool is empty.</p>';
+    }
+    if (catalog.errors) message.textContent = "Some catalog entries could not be read. Export a backup before importing changes.";
+  };
+  const run = async (fn) => {
+    if (busy) return;
+    busy = true;
+    refresh();
+    try {
+      const result = await fn();
+      if (result !== false) message.textContent = result?.message || "Saved.";
+    } catch (e) {
+      message.textContent = e.message;
+    } finally {
+      busy = false;
+      refresh();
+    }
+  };
+  dialog.querySelector("[data-pool-search]").oninput = refresh;
+  dialog.addEventListener("toggle", (event) => {
+    if (event.target instanceof HTMLDetailsElement && event.target.isConnected && event.target.dataset.poolCategory) expanded.set(event.target.dataset.poolCategory, event.target.open);
+  }, true);
+  dialog.addEventListener("click", (event) => {
+    const node = event.target.closest("button");
+    if (!node) return;
+    if (node.hasAttribute("data-pool-expand") || node.hasAttribute("data-pool-collapse")) {
+      const open = node.hasAttribute("data-pool-expand");
+      for (const details2 of dialog.querySelectorAll("details[data-pool-category]")) {
+        details2.open = open;
+        expanded.set(details2.dataset.poolCategory, open);
+      }
+    }
+    if (node.dataset.poolGive) void run(() => onGive(node.dataset.poolGive));
+    if (node.dataset.poolDelete) void run(() => onDelete(node.dataset.poolDelete));
+    if (node.hasAttribute("data-pool-account-save") && onAccountSave) void run(onAccountSave);
+    if (node.hasAttribute("data-pool-account-load") && onAccountLoad) void run(onAccountLoad);
+    if (node.hasAttribute("data-pool-refresh") && onRefresh) void run(onRefresh);
+    if (node.hasAttribute("data-pool-export")) void run(onExport);
+    if (node.hasAttribute("data-pool-import")) void run(onImport);
+  });
+  let finish;
+  const closed = new Promise((resolve) => finish = resolve);
+  const close = () => {
+    if (busy) return;
+    dialog.close();
+    dialog.remove();
+    finish();
+  };
+  dialog.querySelector("[data-pool-close]").onclick = close;
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    close();
+  });
+  refresh();
+  dialog.showModal();
+  return { closed, refresh };
+}
+
+// ui/itemEditor.js
+var ITEM_TYPES = [["consumable", "Usable"], ["resource", "Resource"], ["ammo", "Ammunition"], ["magazine", "Magazine"], ["weapon", "Weapon"], ["armor", "Armor"], ["shield", "Shield"], ["implant", "Implant"]];
+function itemEditor({ existing = {}, type = "resource", skills = [], parts = [], ammunition = [], magazines = [] }) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "od-dialog od-item-editor";
+  const field = (name, label, value = "", inputType = "text", max = 999) => `<label>${esc2(label)}<input name="${name}" type="${inputType}" value="${esc2(value)}" ${inputType === "number" ? `min="${["damage", "accuracy", "penetration", "abilityAccuracy"].includes(name) || name.startsWith("abilityAttr:") || name === "abilityBonusValue" ? -999 : 0}" max="${max}" step="1"` : 'maxlength="120"'}></label>`;
+  const select = (name, label, options, value) => `<label>${esc2(label)}<select name="${name}">${options.map(([k, l]) => `<option value="${esc2(k)}" ${k === value ? "selected" : ""}>${esc2(l)}</option>`).join("")}</select></label>`;
+  const checkbox = (name, label, checked) => `<label class="od-check"><input name="${name}" type="checkbox" ${checked ? "checked" : ""}>${esc2(label)}</label>`;
+  const values = { ...existing, kind: type, acceptsMagazines: existing.acceptsMagazines !== false };
+  values.slots ?? (values.slots = [existing.slot || "any"]);
+  values.acceptedMagazineIds ?? (values.acceptedMagazineIds = existing.id ? magazines.filter((m) => m.id === existing.magazineId || m.capacity === existing.capacity && (!m.loaded || (existing.ammoIds || []).includes(m.loadedAmmoId))).map((m) => m.id) : []);
+  const magazineChoices = [...new Map(magazines.map((m) => [JSON.stringify([m.name, m.capacity]), m])).values()];
+  const skillChoices = [...skills];
+  const findSkill = (rows2, name) => rows2.find(([key, label]) => [key, label].some((v) => String(v).trim().toLowerCase() === String(name).trim().toLowerCase()));
+  const ownSkill = (name) => findSkill(skills, name);
+  if (values.bonuses) {
+    values.bonuses = structuredClone(values.bonuses);
+    const merged = {}, categories = {};
+    for (const [key, value] of Object.entries(values.bonuses.skills || {})) {
+      const own = ownSkill(key), canonical = own?.[0] || key;
+      merged[canonical] = (merged[canonical] || 0) + value;
+      const category = own?.[2] || values.bonuses.skillCategories?.[key];
+      if (["combat", "applied"].includes(category)) categories[canonical] = category;
+    }
+    values.bonuses.skills = merged;
+    values.bonuses.skillCategories = categories;
+  }
+  for (const key of Object.keys(values.bonuses?.skills || {})) if (!skillChoices.some(([k]) => k === key)) skillChoices.push([key, key]);
+  dialog.innerHTML = `<form><h2>${existing.id ? "Edit item" : "New item"}</h2>${select("kind", "Type", ITEM_TYPES, type)}${field("name", "Name", existing.name || "")}${field("quantity", "Quantity / ammo reserve", existing.quantity ?? 1, "number", 999999)}<div data-type-fields></div><label>Description<textarea name="description" maxlength="2000">${esc2(existing.description || "")}</textarea></label><div class="cp-row"><button type="button" data-cancel>Cancel</button><button type="submit">Save</button></div></form>`;
+  const form = dialog.querySelector("form"), host = dialog.querySelector("[data-type-fields]");
+  const rangeEditor = (prefix, value = {}) => `<fieldset class="od-range-reduction"><legend>Range penalty reduction \xB7 per band</legend>${RANGE_BANDS.map(([key, label]) => field(prefix + key, label, value[key] || 0, "number")).join("")}</fieldset>`;
+  function bonusEditor(bonuses = {}, allowSkills = true, allowRange = true) {
+    const assigned = Object.entries(bonuses.skills || {}), available = skillChoices.filter(([key]) => !assigned.some(([assignedKey]) => key === assignedKey));
+    const rows2 = assigned.map(([key, value]) => {
+      const own = ownSkill(key), label = own?.[1] || skillChoices.find(([k]) => k === key)?.[1] || key;
+      const category = own ? ["combat", "applied"].includes(own[2]) ? '<input type="hidden" name="skillCategory:' + esc2(key) + '" value="' + esc2(own[2]) + '">' : "" : select("skillCategory:" + key, "Category", [["combat", "Combat"], ["applied", "Applied"]], bonuses.skillCategories?.[key] || "applied");
+      return '<div class="od-bonus-skill-row">' + field("skill:" + key, label + " \xB7 level bonus", value, "number") + category + '<button type="button" data-remove-bonus-skill="' + esc2(key) + '" aria-label="Remove ' + esc2(label) + ' bonus" title="Remove skill bonus">\xD7</button></div>';
+    }).join("");
+    const picker = '<div class="od-bonus-skill-picker">' + select("bonusSkillChoice", "Skill", [["", "Choose skill"], ...available.map(([key, label]) => [key, label])], "") + field("bonusSkillValue", "Level bonus", 1, "number", 10) + '<button type="button" data-add-existing-bonus-skill title="Add selected skill bonus">+ Skill bonus</button></div>';
+    return '<fieldset class="od-bonuses"><legend>Passive bonuses</legend>' + (allowRange ? rangeEditor("bonusRange:", bonuses.rangeReduction) : "") + ATTRIBUTES.map((k) => field("attr:" + k, k, bonuses.attributes?.[k] || 0, "number")).join("") + (allowSkills ? '<div class="od-bonus-skills">' + rows2 + picker + '<details class="od-new-bonus-skill"><summary>New skill</summary><div class="od-bonus-new-fields">' + field("newBonusSkillName", "New skill name") + field("newBonusSkillValue", "Level bonus", 1, "number", 10) + select("newBonusSkillCategory", "Category", [["combat", "Combat"], ["applied", "Applied"]], "applied") + '<button type="button" data-add-bonus-skill title="Add new skill bonus">+ Skill bonus</button></div></details></div>' : "") + "</fieldset>";
+  }
+  const abilityDrafts = new Map((existing.abilities || []).map((a) => [a.id, structuredClone(a)]));
+  function abilityBonusSkill(key = "", value = 0) {
+    return '<div class="cp-row od-ability-bonus-skill">' + field("abilityBonusSkill", "Skill name", key) + field("abilityBonusValue", "Level bonus", value, "number", 10) + '<button type="button" data-remove-ability-bonus aria-label="Remove skill bonus">\xD7</button></div>';
+  }
+  function abilityRow(a = {}) {
+    const kind = a.kind || "skill";
+    return '<fieldset class="od-ability-row" data-ability-id="' + esc2(a.id || crypto.randomUUID()) + '">' + field("abilityName", "Ability", a.name || "") + select("abilityKind", "Ability type", [["skill", "Granted skill"], ["bonus", "Activate bonuses"], ["attack", "Attack"]], kind) + (kind === "skill" ? field("abilityLevel", "Level", a.level || 0, "number", 10) : kind === "attack" ? field("abilityDamage", "Damage", a.damage || 0, "number") + field("abilityAccuracy", "Accuracy", a.accuracy || 0, "number") + field("abilitySkill", "Attack skill", a.skill || "") : ATTRIBUTES.map((k) => field("abilityAttr:" + k, k, a.bonuses?.attributes?.[k] || 0, "number")).join("") + "<div data-ability-bonus-skills>" + Object.entries(a.bonuses?.skills || {}).map(([k, v]) => abilityBonusSkill(k, v)).join("") + '</div><button type="button" data-add-ability-bonus>Add skill bonus</button>') + field("abilityDescription", "Description", a.description || "") + '<button type="button" data-remove-ability aria-label="Remove ability">\xD7</button></fieldset>';
+  }
+  function readAbilityRow(row) {
+    const previous = abilityDrafts.get(row.dataset.abilityId) || {}, get2 = (name, fallback = "") => row.querySelector('[name="' + name + '"]')?.value ?? fallback;
+    const bonuses = structuredClone(previous.bonuses || { attributes: {}, skills: {} });
+    if (row.querySelector('[name^="abilityAttr:"]')) {
+      bonuses.attributes = {};
+      for (const input of row.querySelectorAll('[name^="abilityAttr:"]')) if (Number(input.value)) bonuses.attributes[input.name.slice(12)] = Number(input.value);
+    }
+    if (row.querySelector("[data-ability-bonus-skills]")) {
+      bonuses.skills = {};
+      for (const r of row.querySelectorAll(".od-ability-bonus-skill")) {
+        const name = r.querySelector('[name="abilityBonusSkill"]').value.trim(), v = Number(r.querySelector('[name="abilityBonusValue"]').value) || 0;
+        if (name && v) bonuses.skills[name] = (bonuses.skills[name] || 0) + v;
+      }
+    }
+    const ability = { id: row.dataset.abilityId, name: get2("abilityName"), kind: get2("abilityKind"), level: Number(get2("abilityLevel", previous.level)) || 0, description: get2("abilityDescription"), damage: Number(get2("abilityDamage", previous.damage)) || 0, accuracy: Number(get2("abilityAccuracy", previous.accuracy)) || 0, skill: get2("abilitySkill", previous.skill || ""), bonuses };
+    abilityDrafts.set(ability.id, ability);
+    return ability;
+  }
+  function collect() {
+    const data = Object.fromEntries(new FormData(form));
+    Object.assign(values, data);
+    if (form.elements.useSkill) {
+      const input = String(values.useSkill || "").trim();
+      const match = skillChoices.find(([key, label]) => key.toLowerCase() === input.toLowerCase() || label.toLowerCase() === input.toLowerCase());
+      values.useSkill = match ? match[1] : input;
+    }
+    if (form.elements.acceptsMagazines) values.acceptsMagazines = form.elements.acceptsMagazines.checked;
+    if (form.querySelector('[name="magazineCompatible"]')) values.acceptedMagazineIds = [...form.querySelectorAll('[name="magazineCompatible"]:checked')].map((e) => e.value);
+    if (form.querySelector("[data-equipment-slots]")) values.slots = [...form.querySelectorAll('[name="equipmentSlot"]:checked')].map((e) => e.value);
+    values.playerRemovable = !!form.elements.playerRemovable?.checked;
+    const bonuses = { attributes: {}, skills: {}, skillCategories: {} };
+    for (const input of form.querySelectorAll('[name^="attr:"],[name^="skill:"]')) {
+      const [kind, ...key] = input.name.split(":");
+      const value = Number(input.value) || 0;
+      if (value) bonuses[kind === "attr" ? "attributes" : "skills"][key.join(":")] = value;
+    }
+    for (const input of form.querySelectorAll('[name^="skillCategory:"]')) bonuses.skillCategories[input.name.slice(14)] = input.value;
+    if (form.querySelector(".od-bonuses")) {
+      bonuses.rangeReduction = normalizeRangeReduction(Object.fromEntries(RANGE_BANDS.map(([key]) => [key, data["bonusRange:" + key]])));
+      values.bonuses = bonuses;
+    }
+    if (form.elements["weaponRange:clinch"]) values.rangeReduction = normalizeRangeReduction(Object.fromEntries(RANGE_BANDS.map(([key]) => [key, data["weaponRange:" + key]])));
+    if (form.querySelector("[data-abilities]")) values.abilities = [...form.querySelectorAll(".od-ability-row")].map(readAbilityRow).filter((a) => a.name.trim());
+    values.ammoIds = [...form.querySelectorAll('[name="ammoCompatible"]:checked')].map((e) => e.value);
+  }
+  function render2() {
+    const kind = form.elements.kind.value;
+    values.kind = kind;
+    let html = "";
+    if (kind === "consumable") {
+      html += select("subtype", "Use type", [["grenade", "Grenade"], ["medkit", "Medkit"], ["repairkit", "Repair kit"], ["stim", "Stim"]], values.subtype || "grenade");
+      html += '<label>Use skill \xB7 optional<input name="useSkill" maxlength="80" list="od-item-use-skills" value="' + esc2(values.useSkill || "") + '" placeholder="None \xB7 no check"></label><datalist id="od-item-use-skills">' + skillChoices.map(([key, label]) => '<option value="' + esc2(label) + '"></option>').join("") + '</datalist><p class="cp-muted">Known skill: skill check. Unknown skill: choose a characteristic, then d100 vs d100. Failed checks spend the item.</p>';
+      if (["medkit", "repairkit"].includes(values.subtype)) html += field("healCritical", "Critical wounds restored", values.healCritical ?? 1, "number");
+      if (values.subtype === "stim") html += bonusEditor(values.bonuses, false);
+      if (!values.subtype || values.subtype === "grenade") {
+        const num2 = (name, label, value, { min = 0, step = 1 } = {}) => "<label>" + label + '<input name="' + name + '" type="number" min="' + min + '" max="999" step="' + step + '" value="' + esc2(value ?? 0) + '"></label>';
+        html += num2("blastRadius", "Blast radius \xB7 m", values.blastRadius ?? 3, { step: 0.5 }) + num2("throwRange", "Throw range \xB7 m \xB7 0 = unlimited", values.throwRange ?? 0, { step: 1 }) + num2("blastDamage", "Damage to Torso \xB7 0 = none", values.blastDamage ?? 0) + num2("blastPenetration", "Armor penetration", values.blastPenetration ?? 0, { min: -99 }) + '<label>Effect duration \xB7 note<input name="effectDuration" maxlength="80" value="' + esc2(values.effectDuration || "") + '" placeholder="e.g. 3 rounds"></label>' + bonusEditor(values.bonuses, true, false) + '<p class="cp-muted">Thrown at a spot on the map. Everyone in the radius is hit. Damage hits the Torso (armor reduced by penetration). Bonuses/penalties below become a temporary effect on everyone hit (use negative values); duration is only a note, remove the effect by hand. Set \u201CUse skill\u201D above (e.g. Throwing) for the throw check; without a skill the grenade always lands on target with no criticals. Within 5 m the grenade is rolled to the exact spot; criticals still apply.</p>';
+      }
+    }
+    if (kind === "resource") html += bonusEditor(values.bonuses, true, false);
+    if (kind === "ammo") html += field("damage", "Damage / round", values.damage ?? 0, "number") + field("penetration", "Armor penetration", values.penetration ?? 0, "number");
+    if (kind === "magazine") html += field("capacity", "Capacity", values.capacity ?? 6, "number") + field("loaded", "Rounds \xB7 GM correction", values.loaded ?? 0, "number") + select("loadedAmmoId", "Ammunition", [["", "Empty"], ...ammunition.map((a) => [a.id, a.name])], values.loadedAmmoId || "");
+    if (kind === "weapon") {
+      html += select("weaponKind", "Weapon type", [["melee", "Melee"], ["ranged", "Ranged"]], values.weaponKind || "melee") + field("accuracy", "Accuracy", values.accuracy ?? 0, "number");
+      if (values.weaponKind === "ranged") {
+        html += select("weaponCategory", "Weapon category", WEAPON_CATEGORIES, values.weaponCategory || "") + rangeEditor("weaponRange:", values.rangeReduction);
+        html += checkbox("acceptsMagazines", "Accepts detachable magazines", values.acceptsMagazines);
+        if (values.acceptsMagazines) html += "<fieldset><legend>Compatible magazines</legend>" + magazineChoices.map((m) => checkbox("magazineCompatible", m.name + " \xB7 " + m.capacity + " rounds", values.acceptedMagazineIds.some((id) => magazines.some((reference) => reference.id === id && reference.name === m.name && reference.capacity === m.capacity))).replace('name="magazineCompatible"', 'name="magazineCompatible" value="' + esc2(m.id) + '"')).join("") + (magazines.length ? "" : '<p class="cp-muted">Create a magazine in Items first.</p>') + "</fieldset>";
+        else html += field("capacity", "Built-in magazine capacity", values.capacity || 6, "number") + field("loaded", "Loaded rounds \xB7 GM correction", values.loaded || 0, "number") + select("loadedAmmoId", "Loaded ammunition", [["", "Empty"], ...ammunition.map((a) => [a.id, a.name])], values.loadedAmmoId || "") + "<fieldset><legend>Compatible ammunition</legend>" + ammunition.map((a) => checkbox("ammoCompatible", a.name, (values.ammoIds || []).includes(a.id)).replace('name="ammoCompatible"', 'name="ammoCompatible" value="' + esc2(a.id) + '"')).join("") + "</fieldset>";
+      } else html += field("damage", "Damage", values.damage ?? 0, "number");
+    }
+    if (["armor", "shield", "implant"].includes(kind)) {
+      html += field("armor", "Armor", values.armor ?? 0, "number") + field("criticalMax", kind === "implant" ? "Body part HP bonus" : "Critical durability", values.criticalMax ?? 1, "number") + (kind === "implant" ? "" : field("criticalDamage", "Critical damage taken", values.criticalDamage ?? 0, "number")) + '<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots \xB7 choose allowed parts</legend>' + [["any", "Any part"], ...parts, ...values.slots.filter((key) => key !== "any" && !parts.some(([k]) => k === key)).map((key) => [key, key])].map(([key, label]) => checkbox("equipmentSlot", label, values.slots.includes(key)).replace('name="equipmentSlot"', 'name="equipmentSlot" value="' + esc2(key) + '"')).join("") + "</fieldset>";
+      if (kind === "implant") html += '<p class="cp-muted">Adds maximum body-part HP. Equipping does not heal wounds.</p>';
+      if (kind === "implant") html += checkbox("playerRemovable", "Player may equip / remove this implant", values.playerRemovable) + bonusEditor(values.bonuses, true, false) + `<fieldset><legend>Granted abilities \xB7 available only while equipped</legend><div data-abilities>${(values.abilities || []).map(abilityRow).join("")}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
+    }
+    host.innerHTML = html;
+    if (form.elements.weaponCategory && !existing.id) form.elements.weaponCategory.required = true;
+    for (const input of host.querySelectorAll('[name^="attr:"],[name^="skill:"]')) input.min = "-999";
+    form.elements.quantity.closest("label").hidden = kind === "weapon" || kind === "magazine" && !!existing.id;
+  }
+  form.addEventListener("change", (e) => {
+    if (e.target.name === "abilityKind") {
+      const row = e.target.closest(".od-ability-row"), ability = readAbilityRow(row), scrollTop = dialog.scrollTop;
+      const template = document.createElement("template");
+      template.innerHTML = abilityRow(ability);
+      const replacement = template.content.firstElementChild;
+      row.replaceWith(replacement);
+      replacement.querySelector('[name="abilityKind"]').focus({ preventScroll: true });
+      dialog.scrollTop = scrollTop;
+      return;
+    }
+    if (["kind", "subtype", "weaponKind", "acceptsMagazines"].includes(e.target.name)) {
+      collect();
+      render2();
+    }
+  });
+  form.addEventListener("input", (e) => {
+    if (e.target.name === "newBonusSkillName") form.elements.newBonusSkillCategory.closest("label").hidden = !!ownSkill(e.target.value);
+  });
+  form.addEventListener("click", (e) => {
+    var _a;
+    const remove = e.target.closest("[data-remove-bonus-skill]");
+    if (remove) {
+      collect();
+      delete values.bonuses.skills[remove.dataset.removeBonusSkill];
+      delete values.bonuses.skillCategories?.[remove.dataset.removeBonusSkill];
+      render2();
+      return;
+    }
+    if (e.target.closest("[data-add-existing-bonus-skill]")) {
+      const key = form.elements.bonusSkillChoice.value, bonus = Number(form.elements.bonusSkillValue.value) || 0;
+      if (!key || !bonus) return;
+      collect();
+      values.bonuses.skills[key] = bonus;
+      const own = ownSkill(key);
+      if (own && ["combat", "applied"].includes(own[2])) values.bonuses.skillCategories[key] = own[2];
+      render2();
+      return;
+    }
+    if (e.target.closest("[data-add-bonus-skill]")) {
+      const input = form.elements.newBonusSkillName, name = input.value.trim(), bonus = Number(form.elements.newBonusSkillValue.value) || 0;
+      if (!name || name.length > 40 || ["__proto__", "constructor", "prototype"].includes(name)) {
+        input.setCustomValidity("Enter a skill name (1\u201340 characters).");
+        input.reportValidity();
+        input.oninput = () => input.setCustomValidity("");
+        return;
+      }
+      collect();
+      let choice = findSkill(skillChoices, name);
+      if (!choice) {
+        choice = [name, name];
+        skillChoices.push(choice);
+      }
+      values.bonuses.skills[choice[0]] = bonus;
+      (_a = values.bonuses).skillCategories ?? (_a.skillCategories = {});
+      const own = ownSkill(choice[0]);
+      if (!own || ["combat", "applied"].includes(own[2])) values.bonuses.skillCategories[choice[0]] = own ? own[2] : values.newBonusSkillCategory;
+      render2();
+      return;
+    }
+    if (e.target.closest("[data-add-ability-bonus]")) {
+      e.target.closest(".od-ability-row").querySelector("[data-ability-bonus-skills]").insertAdjacentHTML("beforeend", abilityBonusSkill());
+    }
+    e.target.closest("[data-remove-ability-bonus]")?.closest(".od-ability-bonus-skill").remove();
+    if (e.target.closest("[data-add-ability]")) {
+      host.querySelector("[data-abilities]").insertAdjacentHTML("beforeend", abilityRow());
+    }
+    e.target.closest("[data-remove-ability]")?.closest(".od-ability-row").remove();
+  });
+  document.body.append(dialog);
+  render2();
+  return new Promise((resolve) => {
+    const finish = (v) => {
+      dialog.close();
+      dialog.remove();
+      resolve(v);
+    };
+    form.querySelector("[data-cancel]").onclick = () => finish(null);
+    dialog.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      finish(null);
+    });
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      collect();
+      if (["armor", "shield", "implant"].includes(values.kind) && !values.slots.length) {
+        host.querySelector("[data-equipment-slots]").insertAdjacentHTML("beforeend", '<p class="cp-muted">Choose at least one allowed slot.</p>');
+        return;
+      }
+      if (!values.name.trim()) {
+        form.elements.name.setCustomValidity("Enter a name.");
+        form.elements.name.reportValidity();
+        form.elements.name.oninput = () => form.elements.name.setCustomValidity("");
+        return;
+      }
+      finish(values);
+    });
+    dialog.showModal();
+  });
+}
+function skillEditor(o, key) {
+  const existing = key && Object.hasOwn(o.skills, key), core = ["Melee", "Parry"].includes(key);
+  const dialog = document.createElement("dialog");
+  dialog.className = "od-dialog";
+  dialog.innerHTML = `<form><h2>${existing ? "Edit skill" : "New skill"}</h2><label>Name<input name="name" required maxlength="40" value="${esc2(existing ? o.skillLabels[key] || key : "")}"></label><label>Description<textarea name="description" maxlength="2000">${esc2(o.skillDescriptions?.[key] || "")}</textarea></label><label>Base level<input name="level" type="number" min="0" max="10" value="${existing ? o.skills[key] : 0}"></label><label>Category<select name="category">${["combat", "abilities", "applied"].map((c) => `<option ${o.skillCategories[key] === c ? "selected" : ""}>${c}</option>`).join("")}</select></label><label class="od-check"><input name="strength" type="checkbox" ${o.skillStrengthBonuses[key] ? "checked" : ""}>Strength bonus for attack damage</label><fieldset><legend>Perks</legend><p class="cp-muted">Combined perk relief for attacks using this skill. Enter each distance band separately.</p>${RANGE_BANDS.map(([band, label]) => `<label>${esc2(label)} \xB7 penalty reduction<input name="perkRange:${band}" type="number" min="0" max="999" value="${o.skillRangeReduction?.[key]?.[band] || 0}"></label>`).join("")}<div data-perks></div><button type="button" data-add-perk>+ Perk</button></fieldset><div class="cp-row"><button type="button" data-cancel>Cancel</button>${existing && !core ? '<button type="button" class="danger" data-delete>Delete skill</button>' : ""}<button type="submit">Save</button></div></form>`;
+  const list = dialog.querySelector("[data-perks]");
+  const add = (value) => list.insertAdjacentHTML("beforeend", `<div class="cp-row"><input name="perk" maxlength="40" value="${esc2(value)}" aria-label="Perk"><textarea name="perkDescription" maxlength="2000" aria-label="Perk description" placeholder="Perk description">${esc2(o.skillPerkDescriptions?.[key]?.[value] || "")}</textarea><button type="button" data-remove-perk aria-label="Remove perk">\xD7</button></div>`);
+  for (const p of o.skillPerks[key] || []) add(p);
+  document.body.append(dialog);
+  return new Promise((resolve) => {
+    const finish = (v) => {
+      dialog.close();
+      dialog.remove();
+      resolve(v);
+    };
+    dialog.querySelector("[data-cancel]").onclick = () => finish(null);
+    dialog.querySelector("[data-delete]")?.addEventListener("click", () => finish({ delete: true }));
+    dialog.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      finish(null);
+    });
+    dialog.addEventListener("click", (e) => {
+      if (e.target.closest("[data-add-perk]") && list.children.length < 12) add("");
+      e.target.closest("[data-remove-perk]")?.parentElement.remove();
+    });
+    dialog.querySelector("form").onsubmit = (e) => {
+      e.preventDefault();
+      const f = e.target;
+      finish({ name: f.elements.name.value.trim(), level: Number(f.elements.level.value), category: f.elements.category.value, description: f.elements.description.value.trim(), perkDescriptions: Object.fromEntries([...list.children].map((row) => [row.querySelector('[name="perk"]').value.trim(), row.querySelector('[name="perkDescription"]').value.trim()]).filter(([name]) => name)), strength: f.elements.strength.checked, rangeReduction: normalizeRangeReduction(Object.fromEntries(RANGE_BANDS.map(([band]) => [band, f.elements["perkRange:" + band].value]))), perks: [...list.querySelectorAll("input")].map((e2) => e2.value.trim()).filter(Boolean) });
+    };
+    dialog.showModal();
+  });
+}
+
+// profiles.js
+var LIBRARY_FORMAT = "odyssey-template-library";
+var TEMPLATE_FORMAT = "odyssey-character-template";
+var LIBRARY_ITEM_KEY = "com.codex.body-hp/template-library";
+var LIBRARY_STORAGE_KEY = "odyssey.templates.v1";
+var profileFields = ["skills", "skillCategories", "skillStrengthBonuses", "skillLabels", "skillPerks", "skillDescriptions", "skillPerkDescriptions", "skillRangeReduction", "attributes", "weapons", "ammunition", "inventory"];
+function profileData(tracker) {
+  return {
+    enabled: true,
+    minor: tracker.minor || 0,
+    serious: tracker.serious || 0,
+    body: structuredClone(tracker.body),
+    odyssey: { ...Object.fromEntries(profileFields.map((k) => [k, structuredClone(tracker.odyssey[k])])), ...tracker.odyssey.vehicle?.enabled ? { vehicle: { enabled: true, pilotTokenId: "" } } : {} }
+  };
+}
+function makeTemplate(name, tracker) {
+  const data = profileData(tracker);
+  data.minor = 0;
+  data.serious = 0;
+  for (const item of data.odyssey.inventory.items) item.criticalDamage = 0;
+  reconcileEquipment(data);
+  for (const part of Object.values(data.body)) {
+    part.current = part.max;
+    part.minor = 0;
+    part.serious = 0;
+  }
+  if (tracker.odyssey.vehicle?.enabled) data.odyssey.vehicle = { enabled: true, pilotTokenId: "" };
+  return { format: TEMPLATE_FORMAT, version: 1, id: newId(), name: String(name || "Character").trim().slice(0, 120), updatedAt: (/* @__PURE__ */ new Date()).toISOString(), data };
+}
+function normalizeLibrary(raw, sanitize) {
+  if (raw?.format !== LIBRARY_FORMAT || raw.version !== 1 || !Array.isArray(raw.templates)) throw new Error("Choose an Odyssey template library JSON (version 1).");
+  if (raw.templates.length > 100) throw new Error("A library can contain at most 100 templates.");
+  const seen = /* @__PURE__ */ new Set();
+  const templates = raw.templates.map((t) => {
+    if (t?.format !== TEMPLATE_FORMAT || t.version !== 1 || !t.data?.body || !t.data?.odyssey) throw new Error("Invalid character template.");
+    const id = String(t.id || newId()).slice(0, 120);
+    if (seen.has(id)) throw new Error("Duplicate template IDs in library.");
+    seen.add(id);
+    return { format: TEMPLATE_FORMAT, version: 1, id, name: String(t.name || "Character").trim().slice(0, 120), updatedAt: String(t.updatedAt || ""), data: profileData(sanitize(t.data)) };
+  });
+  return { format: LIBRARY_FORMAT, version: 1, templates };
+}
+function emptyLibrary() {
+  return { format: LIBRARY_FORMAT, version: 1, templates: [] };
+}
+function mergeLibraries(local, imported) {
+  const entries = new Map(local.templates.map((t) => [t.id, t]));
+  for (const template of imported.templates) entries.set(template.id, template);
+  if (entries.size > 100) throw new Error("Library limit is 100 templates. Export or remove templates first.");
+  return { ...emptyLibrary(), templates: [...entries.values()] };
+}
+function instantiateTemplate(current2, template, sanitize) {
+  const validated = normalizeLibrary({ ...emptyLibrary(), templates: [template] }, sanitize).templates[0];
+  const data = structuredClone(validated.data);
+  const ammoIds = new Map(data.odyssey.ammunition.map((a) => [a.id, newId()]));
+  const magIds = new Map(data.odyssey.inventory.magazines.map((m) => [m.id, newId()]));
+  for (const a of data.odyssey.ammunition) a.id = ammoIds.get(a.id);
+  for (const mag of data.odyssey.inventory.magazines) {
+    mag.id = magIds.get(mag.id);
+    mag.loadedAmmoId = ammoIds.get(mag.loadedAmmoId) || "";
+  }
+  for (const w of data.odyssey.weapons.ranged) {
+    if (w.acceptedMagazineIds) w.acceptedMagazineIds = w.acceptedMagazineIds.map((id) => magIds.get(id)).filter(Boolean);
+    w.id = newId();
+    w.ammoIds = w.ammoIds.map((id) => ammoIds.get(id)).filter(Boolean);
+    w.loadedAmmoId = ammoIds.get(w.loadedAmmoId) || "";
+    w.magazineId = magIds.get(w.magazineId) || "";
+  }
+  for (const w of data.odyssey.weapons.melee) w.id = newId();
+  for (const item of data.odyssey.inventory.items) item.id = newId();
+  const next = sanitize({ ...current2, ...data, odyssey: { ...current2.odyssey, ...data.odyssey, owner: current2.odyssey.owner, attackDraft: { targetTokenId: "", targetTokenName: "" } } });
+  return next;
+}
+function readLibrary(storage, sanitize) {
+  const raw = storage.getItem(LIBRARY_STORAGE_KEY);
+  return raw ? normalizeLibrary(JSON.parse(raw), sanitize) : emptyLibrary();
+}
+function writeLibrary(storage, library) {
+  const json = JSON.stringify(library);
+  if (new TextEncoder().encode(json).length > 4 * 1024 * 1024) throw new Error("Library exceeds 4 MB. Export a smaller library.");
+  storage.setItem(LIBRARY_STORAGE_KEY, json);
+}
+function libraryFromScenes(scenes, sanitize) {
+  let result = emptyLibrary();
+  let found = false;
+  for (const scene of scenes || []) for (const item of scene.items || []) {
+    const payload = item.metadata?.[LIBRARY_ITEM_KEY];
+    if (payload) {
+      result = mergeLibraries(result, normalizeLibrary(payload, sanitize));
+      found = true;
+    }
+  }
+  if (!found) throw new Error("Selected scenes contain no Odyssey template library.");
+  return result;
+}
+
+// ui/characterTools.js
+function formDialog(title, fields, { danger = false, message = "", onChange, submitLabel = "Save" } = {}) {
+  const dialog = document.createElement("dialog");
+  dialog.className = "od-dialog";
+  dialog.innerHTML = `<form><h2>${esc2(title)}</h2>${message ? `<p>${esc2(message)}</p>` : ""}${fields.map((f) => `<label>${esc2(f.label)}${f.options ? `<select name="${esc2(f.name)}" ${f.required ? "required" : ""}>${f.options.map(([v, l]) => `<option value="${esc2(v)}" ${v === f.value ? "selected" : ""}>${esc2(l)}</option>`).join("")}</select>` : f.type === "textarea" ? `<textarea name="${esc2(f.name)}" maxlength="2000">${esc2(f.value)}</textarea>` : `<input name="${esc2(f.name)}" type="${esc2(f.type || "text")}" value="${esc2(f.value ?? "")}" ${f.required ? "required" : ""} ${f.type === "number" ? `min="${f.min ?? 0}" max="${f.max ?? 999999}" step="1"` : 'maxlength="120"'}>`}</label>`).join("")}<div class="cp-row"><button type="button" data-cancel>Cancel</button><button type="submit" class="${danger ? "danger" : ""}">${danger ? "Apply" : esc2(submitLabel)}</button></div></form>`;
+  document.body.append(dialog);
+  if (onChange) dialog.querySelector("form").addEventListener("change", (event) => onChange(event.target.form, event));
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      dialog.close();
+      dialog.remove();
+      resolve(value);
+    };
+    dialog.querySelector("[data-cancel]").onclick = () => finish(null);
+    dialog.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      finish(null);
+    });
+    dialog.querySelector("form").addEventListener("submit", (e) => {
+      e.preventDefault();
+      finish(Object.fromEntries(new FormData(e.target)));
+    });
+    dialog.showModal();
+  });
+}
+function grenadeDialog(prep, gm, host) {
+  const labels = { aimed: "On the aimed spot", scatter: "Missed: scattered landing", thrower: "Dropped at the thrower\u2019s feet", dud: "Dud: no explosion" };
+  const keys = [.../* @__PURE__ */ new Set([prep.proposed, ...Object.keys(prep.options), "dud"])];
+  const dialog = document.createElement("dialog");
+  dialog.className = "od-dialog od-grenade-dialog";
+  let key = prep.proposed;
+  const outcome = (prep.crit === "success" ? "\u{1F3AF} Critical success: no one can avoid it. " : prep.crit === "failure" ? "\u{1F480} Critical failure. " : "") + (prep.rolled ? prep.success ? "Throw succeeded." : "Throw failed." : "No throw check.");
+  const draw = () => {
+    const chosen = key === "dud" ? null : prep.options[key], list = chosen?.affected || [];
+    dialog.innerHTML = "<form><h2>Throw " + esc2(prep.itemName) + "</h2><p>" + esc2(outcome) + " Distance " + prep.distance + " m \xB7 blast " + prep.radius + " m.</p>" + (prep.rolls ? '<p class="cp-muted">' + esc2(prep.rolls) + "</p>" : "") + (gm ? '<label>Detonation<select name="option">' + keys.map((k) => '<option value="' + k + '" ' + (k === key ? "selected" : "") + ">" + esc2(labels[k]) + (k === prep.proposed ? " \xB7 rolled" : "") + "</option>").join("") + "</select></label>" : "<p>" + esc2(labels[key]) + ".</p>") + '<div class="cp-section-title">' + (list.length ? "In the blast" : "Nobody is in the blast") + "</div>" + list.map((a) => '<label class="od-avoid"><input type="checkbox" name="avoid" value="' + esc2(a.id) + '" ' + (!gm || prep.noDodge ? "disabled" : "") + "><span><b>" + esc2(a.name) + '</b><br><span class="cp-muted">' + a.meters + " m" + (gm && !prep.noDodge ? " \xB7 tick if avoided (halves damage and effect)" : "") + "</span></span></label>").join("") + '<div class="cp-row"><button type="submit">Detonate</button><button type="button" class="secondary" data-cancel>Cancel</button></div></form>';
+    void host.showBlast(chosen?.center, prep.radius);
+  };
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      void host.clearBlast();
+      dialog.close();
+      dialog.remove();
+      resolve(value);
+    };
+    draw();
+    document.body.append(dialog);
+    dialog.addEventListener("change", (e) => {
+      if (e.target.name === "option") {
+        key = e.target.value;
+        draw();
+        dialog.querySelector('[name="option"]')?.focus();
+      }
+    });
+    dialog.addEventListener("click", (e) => {
+      if (e.target.closest("[data-cancel]")) finish(null);
+    });
+    dialog.addEventListener("cancel", (e) => {
+      e.preventDefault();
+      finish(null);
+    });
+    dialog.addEventListener("submit", (e) => {
+      e.preventDefault();
+      finish({ option: key, avoided: [...dialog.querySelectorAll('[name="avoid"]:checked')].map((i) => i.value) });
+    });
+    dialog.showModal();
+  });
+}
+function installCharacterTools(host) {
+  installDescriptions();
+  const { OBR: OBR2, sanitize, getToken, getRole, canControl, update, refreshOverlay, render: render2, status, download } = host;
+  let library, storageError = "";
+  try {
+    library = readLibrary(window.localStorage, sanitize);
+  } catch (e) {
+    library = emptyLibrary();
+    storageError = e.message;
+  }
+  let poolMetadata = {}, catalog = { entries: [], errors: 0 }, poolDialog = null, scanTimer = null, scanPromise = null, scanFingerprint = "", scanWarning = "", poolWarning = "", scanRetryAt = 0;
+  const knownBlueprintIds = /* @__PURE__ */ new Map();
+  const refreshPool = (metadata, warning = poolWarning) => {
+    poolMetadata = metadata || {};
+    poolWarning = warning;
+    catalog = { ...poolEntries(poolMetadata), warning: [poolWarning, scanWarning].filter(Boolean).join(" ") };
+    poolDialog?.refresh();
+    render2();
+  };
+  const requirePoolGM = async () => {
+    if (getRole() !== "GM" || await OBR2.player.getRole() !== "GM") throw new Error("Only the GM can edit the campaign item pool.");
+  };
+  const poolStore = createCampaignPoolStore({ room: OBR2.room, scene: OBR2.scene, storage: window.localStorage, roomId: OBR2.room.id, requireGM: requirePoolGM, canSync: () => getRole() === "GM", onChange: refreshPool });
+  const readPool = () => poolStore.read();
+  const putBlueprints = async (blueprints, automatic = false) => {
+    await requirePoolGM();
+    const metadata = await readPool(), patch = {};
+    let count = Object.entries(metadata).filter(([key, value]) => key.startsWith(ITEM_POOL_PREFIX) && value && !value.deleted).length;
+    for (const blueprint of blueprints) {
+      validateBlueprint(blueprint);
+      const text2 = blueprintText(blueprint);
+      let id = knownBlueprintIds.get(text2);
+      if (!id) {
+        id = await blueprintId(blueprint);
+        knownBlueprintIds.set(text2, id);
+      }
+      const key = ITEM_POOL_PREFIX + id;
+      if (metadata[key] && (automatic || !metadata[key].deleted)) continue;
+      if (Object.hasOwn(patch, key)) continue;
+      if ((!metadata[key] || metadata[key].deleted) && ++count > 2e3) throw new Error("Campaign item pool is full. Export a backup and remove unused definitions.");
+      patch[key] = { blueprint };
+    }
+    await requirePoolGM();
+    if (Object.keys(patch).length) await poolStore.write(patch);
+    await readPool();
+  };
+  const importBlueprints = async (blueprints) => {
+    const clean = blueprints.map((raw) => {
+      const t = sanitize({}), id = newId();
+      copyBlueprint(t, raw, 1, id);
+      return captureBlueprint(sanitize(t), raw.type, id);
+    });
+    await putBlueprints(clean);
+  };
+  const scanPool = (force = false) => {
+    if (force) {
+      scanFingerprint = "";
+      scanRetryAt = 0;
+    }
+    if (getRole() !== "GM") return Promise.resolve();
+    if (scanPromise) return scanPromise;
+    scanPromise = (async () => {
+      try {
+        let tokens = host.getTokens();
+        const issues = [];
+        try {
+          if (host.getPoolTokens) tokens = await host.getPoolTokens();
+        } catch (e) {
+          issues.push("Scene reload failed: " + e.message);
+        }
+        const candidates = /* @__PURE__ */ new Map();
+        for (const token of tokens) {
+          try {
+            const t = host.tracker(token), o = t.odyssey;
+            const entries = [...o.inventory.items.map((i) => ["item", i.id]), ...o.inventory.magazines.map((i) => ["magazine", i.id]), ...o.ammunition.map((i) => ["ammo", i.id]), ...["melee", "ranged"].flatMap((kind) => o.weapons[kind].map((i) => ["weapon-" + kind, i.id]))];
+            for (const [type, id] of entries) {
+              try {
+                const blueprint = captureBlueprint(t, type, id);
+                validateBlueprint(blueprint);
+                candidates.set(blueprintText(blueprint), blueprint);
+              } catch (e) {
+                issues.push((token.name || "Character") + ": " + e.message);
+              }
+            }
+          } catch (e) {
+            issues.push((token.name || "Character") + ": " + e.message);
+          }
+        }
+        const nextWarning = issues.length ? "Some items could not be recovered: " + issues.slice(0, 3).join("; ") : "";
+        if (nextWarning !== scanWarning) {
+          scanWarning = nextWarning;
+          refreshPool(poolStore.metadata());
+        }
+        const fingerprint = [...candidates.keys()].sort().join("\n");
+        if (fingerprint === scanFingerprint) return;
+        await putBlueprints([...candidates.values()], true);
+        scanFingerprint = fingerprint;
+      } catch (e) {
+        scanFingerprint = "";
+        scanRetryAt = Date.now() + 3e4;
+        scanWarning = "Item pool: " + e.message;
+        refreshPool(poolStore.metadata());
+        status(scanWarning, "error");
+      }
+    })().finally(() => {
+      scanPromise = null;
+    });
+    return scanPromise;
+  };
+  const schedulePoolScan = () => {
+    if (getRole() !== "GM" || scanTimer || Date.now() < scanRetryAt) return;
+    scanTimer = setTimeout(() => {
+      scanTimer = null;
+      void scanPool();
+    }, 400);
+  };
+  void readPool().catch((e) => status("Item pool: " + e.message, "error"));
+  let busy = false;
+  const saveLibrary = (next) => {
+    if (getRole() !== "GM") throw new Error("Only the GM can edit templates.");
+    writeLibrary(window.localStorage, next);
+    library = next;
+    storageError = "";
+    render2();
+  };
+  const check = (id, gm = false) => {
+    const token = getToken(id);
+    if (!token || !canControl(token) || gm && getRole() !== "GM") throw new Error(gm ? "Only the GM can perform this action." : "You cannot control this character.");
+    return token;
+  };
+  const mutate = async (id, fn, gm = false) => {
+    check(id, gm);
+    await update(id, (current2) => {
+      check(id, gm);
+      const next = structuredClone(current2);
+      fn(next);
+      return next;
+    });
+    await refreshOverlay(id);
+    render2();
+  };
+  const readSelect = (root, attribute, value) => Array.from(root.querySelectorAll(`[${attribute}]`)).find((e) => e.getAttribute(attribute) === String(value))?.value || "";
+  const recipientsFor = (source) => {
+    if (!source || !canControl(source) || host.tracker(source).odyssey.vehicle?.enabled) return [];
+    return orderRecipients(source, host.getTokens().filter((t) => t.id !== source.id && (getRole() === "GM" || t.visible !== false) && !host.tracker(t).odyssey.vehicle?.enabled));
+  };
+  async function giveFlow(tokenId, type, id, target) {
+    const token = check(tokenId), entry = findInventoryEntry(host.tracker(token), type, id);
+    if (!entry) throw new Error("Item no longer exists.");
+    const max = type === "ammo" || type === "item" ? Number(entry.quantity) || 0 : 1;
+    if (max < 1) throw new Error("Nothing to give.");
+    const to = recipientsFor(token).find((t) => t.id === target);
+    if (!to) throw new Error("Choose a character.");
+    let quantity = 1;
+    if (max > 1) {
+      const value = await formDialog("Give " + entry.name + " \u2192 " + (to.name || to.id), [{ name: "quantity", label: "Quantity (1\u2013" + max + ")", type: "number", min: 1, max, value: 1, required: true }], { submitLabel: "Give" });
+      if (!value) return;
+      quantity = Number(value.quantity);
+    }
+    const result = await host.transferEntry(tokenId, target, type, id, quantity);
+    status(result.summary, "success");
+  }
+  let dragging = false;
+  function startDrag(grip, event) {
+    if (dragging || busy || event.pointerType === "mouse" && event.button !== 0) return;
+    const tokenId = grip.closest("#selectedTokenPanel")?.dataset.tokenId || host.getToken()?.id, type = grip.dataset.giveDrag, id = grip.dataset.id;
+    if (!tokenId) return;
+    event.preventDefault();
+    dragging = true;
+    const startX = event.clientX, startY = event.clientY, label = grip.closest(".cp-card")?.querySelector("b")?.textContent || "Item";
+    let ghost = null, bar = null, over = null, moved = false, frame = 0, lastX = startX, lastY = startY;
+    const chipAt = (x, y) => document.elementFromPoint(x, y)?.closest?.("[data-give-target]") || null;
+    const mark = (chip) => {
+      if (chip !== over) over?.classList.remove("is-over");
+      over = chip;
+      over?.classList.add("is-over");
+    };
+    const refresh = () => {
+      if (!moved) return;
+      mark(chipAt(lastX, lastY));
+      frame = requestAnimationFrame(refresh);
+    };
+    const move = (e) => {
+      lastX = e.clientX;
+      lastY = e.clientY;
+      if (!moved) {
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) < 6) return;
+        moved = true;
+        ghost = document.createElement("div");
+        ghost.className = "od-drag-ghost";
+        ghost.textContent = label;
+        document.body.append(ghost);
+        bar = document.createElement("div");
+        bar.className = "od-give-overlay";
+        bar.innerHTML = '<span class="cp-muted">Drop on a character to give \u201C' + esc2(label) + "\u201D</span>" + recipientsFor(host.getToken(tokenId)).map((t) => '<span class="od-give-chip" data-give-target="' + esc2(t.id) + '">' + esc2(t.name || t.id) + "</span>").join("");
+        document.body.append(bar);
+        document.body.classList.add("od-giving");
+        frame = requestAnimationFrame(refresh);
+      }
+      ghost.style.transform = "translate(" + (e.clientX + 12) + "px," + (e.clientY + 12) + "px)";
+      mark(chipAt(e.clientX, e.clientY));
+    };
+    const cleanup = () => {
+      cancelAnimationFrame(frame);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", key);
+      ghost?.remove();
+      bar?.remove();
+      over?.classList.remove("is-over");
+      document.body.classList.remove("od-giving");
+      dragging = false;
+    };
+    const cancel = () => cleanup();
+    const key = (e) => {
+      if (e.key === "Escape") cleanup();
+    };
+    const up = (e) => {
+      const target = moved ? chipAt(e.clientX, e.clientY)?.dataset.giveTarget : "";
+      cleanup();
+      if (!target) return;
+      busy = true;
+      giveFlow(tokenId, type, id, target).catch((error) => status(error.message, "error")).finally(() => {
+        busy = false;
+        render2();
+      });
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", key);
+  }
+  document.addEventListener("pointerdown", (event) => {
+    const grip = event.target.closest?.("[data-give-drag]");
+    if (grip) startDrag(grip, event);
+  });
+  async function handle(action, node) {
+    if (action === "vehicle-toggle" || action === "vehicle-enter" || action === "vehicle-exit") {
+      const vehicle = getToken(), data = vehicle && host.tracker(vehicle);
+      if (!vehicle || vehicle.visible === false && getRole() !== "GM") throw Error("Vehicle is unavailable.");
+      if (action === "vehicle-toggle") {
+        if (getRole() !== "GM") throw Error("Only the GM can configure vehicles.");
+        if (data.odyssey.vehicle?.pilotTokenId) throw Error("Exit the vehicle before changing its type.");
+        await host.setVehicle(vehicle.id, !data.odyssey.vehicle?.enabled);
+      } else if (action === "vehicle-exit") await host.setVehicle(vehicle.id, true, "");
+      else {
+        const tokens = host.getTokens(), choices = tokens.filter((t) => t.id !== vehicle.id && canControl(t) && !host.tracker(t).odyssey.vehicle?.enabled && !tokens.some((v) => host.tracker(v).odyssey.vehicle?.pilotTokenId === t.id));
+        const value = await formDialog("Enter vehicle", [{ name: "pilot", label: "Driver / pilot", value: "", required: true, options: [["", "Choose character"], ...choices.map((t) => [t.id, t.name || t.id])] }], { submitLabel: "Enter", message: "Vehicle body, items and weapons stay on this token. Characteristics and skill rolls use the driver." });
+        if (!value) return;
+        await host.setVehicle(vehicle.id, true, value.pilot);
+      }
+      status("Vehicle updated.", "success");
+      return;
+    }
+    const token = check();
+    const tokenId = token.id, panel = node.closest("#selectedTokenPanel"), id = node.dataset.id;
+    const gmActions = ["add-item", "edit-item", "delete-item", "add-mag", "fill-mag", "set-mag-rounds", "empty-mag", "delete-mag", "mount-mag", "apply-template"];
+    if (action === "open-item-pool") check(tokenId, true);
+    if (gmActions.includes(action) || action.includes("template") || action.includes("library") || action.startsWith("account-")) check(tokenId, true);
+    if (action === "activate-implant") {
+      await host.activateAbility(tokenId, id, node.dataset.abilityId);
+      status("Implant bonuses activated.", "success");
+      return;
+    }
+    if (action === "implant-attack") {
+      host.selectImplantAttack(tokenId, node.dataset.key);
+      status("Implant attack selected. Choose a target in Attack.", "success");
+      return;
+    }
+    if (action === "add-item" || action === "edit-entry") {
+      check(tokenId, true);
+      const t = host.tracker(token), o = t.odyssey, type = node.dataset.entryType || "item";
+      const existing = action === "edit-entry" ? findInventoryEntry(t, type, id) : null;
+      if (action === "edit-entry" && !existing) throw new Error("Item no longer exists.");
+      const kind = type.startsWith("weapon-") ? "weapon" : type === "item" ? ["item", "tool"].includes(existing?.kind) ? "resource" : existing?.kind === "medical" ? "consumable" : existing?.kind || "resource" : type;
+      const values = await itemEditor({ existing: { ...existing, ...type.startsWith("weapon-") ? { weaponKind: type.slice(7) } : {} }, type: kind, skills: Object.entries(o.skills).map(([k]) => [k, o.skillLabels[k] || k, o.skillCategories[k]]), parts: Object.entries(t.body).map(([k, p]) => [k, p.label || k]), ammunition: o.ammunition, magazines: o.inventory.magazines });
+      if (!values) return;
+      const entryId = existing?.id || newId(), entryType = values.kind === "weapon" ? "weapon-" + values.weaponKind : ["ammo", "magazine"].includes(values.kind) ? values.kind : "item";
+      let blueprint;
+      await mutate(tokenId, (t2) => {
+        saveInventoryEntry(t2, existing ? { type, id } : null, values, entryId);
+        blueprint = captureBlueprint(sanitize(t2), entryType, entryId);
+      }, true);
+      try {
+        await putBlueprints([blueprint]);
+      } catch (e) {
+        throw new Error("Item saved on character; campaign pool was not updated: " + e.message);
+      }
+    } else if (action === "open-item-pool") {
+      await requirePoolGM();
+      await readPool();
+      await scanPool(true);
+      await readPool();
+      poolDialog = showItemPool({
+        getCatalog: () => catalog,
+        character: token.name || "Character",
+        onRefresh: async () => {
+          await readPool();
+          await scanPool(true);
+          await readPool();
+        },
+        onGive: async (entryId) => {
+          const entry = catalog.entries.find((e) => e.id === entryId);
+          if (!entry) throw new Error("Item definition no longer exists.");
+          const value = await formDialog("Give " + entry.blueprint.values.name, [{ name: "quantity", label: "Quantity", type: "number", min: 1, max: entry.blueprint.type === "ammo" ? 999999 : entry.blueprint.type.startsWith("weapon-") ? 20 : 1e3, value: 1 }]);
+          if (!value) return false;
+          const copyId = newId();
+          await mutate(tokenId, (t) => copyBlueprint(t, entry.blueprint, Number(value.quantity), copyId), true);
+          return true;
+        },
+        onDelete: async (entryId) => {
+          if (!await formDialog("Remove from campaign pool?", [], { danger: true, message: "Existing items on characters are kept." })) return false;
+          await requirePoolGM();
+          await poolStore.write({ [ITEM_POOL_PREFIX + entryId]: { deleted: true } });
+          await readPool();
+          return true;
+        },
+        onAccountSave: async () => {
+          await requirePoolGM();
+          await readPool();
+          if (!catalog.entries.length) throw Error("No item definitions to save.");
+          const items = catalog.entries.map((entry) => buildText().name(entry.blueprint.values.name).plainText(entry.blueprint.values.name).position({ x: 0, y: 0 }).metadata({ [ITEM_POOL_ASSET_KEY]: exportPool([entry]) }).build());
+          await OBR2.assets.uploadScenes([buildSceneUpload().name("Odyssey Item Pool").items(items).build()], true);
+          return { message: "Assets folder picker closed. Verify the item-pool snapshot in your Owlbear account." };
+        },
+        onAccountLoad: async () => {
+          await requirePoolGM();
+          const scenes = await OBR2.assets.downloadScenes(true, "Odyssey Item Pool");
+          if (!scenes?.length) return false;
+          await importBlueprints(poolFromScenes(scenes));
+          return { message: "Item pool library loaded." };
+        },
+        onExport: async () => {
+          await requirePoolGM();
+          download("odyssey-item-pool.json", JSON.stringify(exportPool(catalog.entries), null, 2));
+        },
+        onImport: () => new Promise((resolve, reject) => {
+          const input = document.createElement("input");
+          input.type = "file";
+          input.accept = ".json,application/json";
+          input.addEventListener("cancel", () => resolve(false));
+          input.onchange = async () => {
+            try {
+              const file = input.files?.[0];
+              if (!file) {
+                resolve(false);
+                return;
+              }
+              if (file.size > 4 * 1024 * 1024) throw new Error("Item pool JSON must be under 4 MB.");
+              await requirePoolGM();
+              await importBlueprints(parsePoolJSON(JSON.parse(await file.text())));
+              resolve(true);
+            } catch (e) {
+              reject(e);
+            }
+          };
+          input.click();
+        })
+      });
+      await poolDialog.closed;
+      poolDialog = null;
+    } else if (action === "delete-entry") {
+      check(tokenId, true);
+      if (!await formDialog("Remove item?", [], { danger: true, message: "Remove this item from this token?" })) return;
+      await mutate(tokenId, (t) => deleteInventoryEntry(t, node.dataset.entryType, id), true);
+    } else if (action === "add-skill" || action === "edit-skill") {
+      check(tokenId, true);
+      if (host.getEffective?.(token).pilot) throw Error("Edit skills on the driver character token.");
+      const key = node.dataset.skill, o = host.tracker(token).odyssey;
+      const value = await skillEditor(o, key);
+      if (!value) return;
+      const skillKey = key || newId();
+      await mutate(tokenId, (t) => {
+        const d = t.odyssey;
+        if (key && !Object.hasOwn(d.skills, key)) throw new Error("Skill no longer exists.");
+        if (value.delete) {
+          if (["Melee", "Parry"].includes(key)) throw new Error("Core combat skill cannot be removed.");
+          for (const field of ["skills", "skillLabels", "skillCategories", "skillStrengthBonuses", "skillPerks", "skillDescriptions", "skillPerkDescriptions", "skillRangeReduction"]) delete d[field][key];
+          return;
+        }
+        d.skills[skillKey] = value.level;
+        d.skillLabels[skillKey] = value.name;
+        d.skillCategories[skillKey] = value.category;
+        d.skillStrengthBonuses[skillKey] = value.strength;
+        d.skillPerks[skillKey] = value.perks;
+        d.skillDescriptions[skillKey] = value.description;
+        d.skillPerkDescriptions[skillKey] = value.perkDescriptions;
+        d.skillRangeReduction ?? (d.skillRangeReduction = {});
+        d.skillRangeReduction[skillKey] = value.rangeReduction;
+      }, true);
+    } else if (action === "edit-training") {
+      check(tokenId, true);
+      const o = host.tracker(token).odyssey;
+      const value = await formDialog("Armor training", Object.entries(ARMOR_TRAINING).map(([key, label]) => ({ name: key, label, type: "number", min: 0, max: 1, value: o.skills[key] || 0 })));
+      if (!value) return;
+      await mutate(tokenId, (t) => {
+        for (const key of Object.keys(ARMOR_TRAINING)) t.odyssey.skills[key] = Number(value[key]) >= 1 ? 1 : 0;
+      }, true);
+    } else if (action === "remove-effect") {
+      await mutate(tokenId, (t) => {
+        t.odyssey.effects = t.odyssey.effects.filter((e) => e.id !== id);
+      }, true);
+    } else if (action === "use-item") {
+      const item = host.tracker(token).odyssey.inventory.items.find((i) => i.id === id);
+      if (!item) throw new Error("Item no longer exists.");
+      const targets = host.getTokens().filter((t) => getRole() === "GM" || t.visible !== false);
+      const partsFor = (target2) => Object.entries(host.tracker(target2).body).filter(([, p]) => getRole() === "GM" || !p.hidden).map(([k, p]) => [k, p.label || k]);
+      const fields = [{ name: "target", label: "Target", value: "", options: [["", "Self"], ...targets.filter((t) => t.id !== tokenId).map((t) => [t.id, t.name || t.id])] }];
+      const repairOptions = (target2) => host.tracker(target2).odyssey.inventory.items.filter((i) => ["armor", "shield"].includes(i.kind) && i.quantity > 0 && i.criticalDamage > 0 && (getRole() === "GM" || !i.equippedPart || !host.tracker(target2).body[i.equippedPart]?.hidden)).map((i) => [i.id, i.name + " \xB7 durability " + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + (i.equippedPart ? " \xB7 equipped" : " \xB7 inventory")]);
+      if (item.subtype === "repairkit") fields.push({ name: "gear", label: "Armor in inventory", options: [["", "Choose damaged armor"], ...repairOptions(token)] });
+      else if (item.subtype !== "stim") fields.push({ name: "part", label: "Body part", options: partsFor(token) });
+      const value = await formDialog("Use " + item.name, fields, { submitLabel: "Use item", onChange: (form, event) => {
+        if (event.target.name !== "target") return;
+        if (form.elements.gear) {
+          const target3 = host.getToken(form.elements.target.value || tokenId);
+          form.elements.gear.innerHTML = '<option value="">Choose damaged armor</option>' + (target3 ? repairOptions(target3).map(([key, label]) => '<option value="' + esc2(key) + '">' + esc2(label) + "</option>").join("") : "");
+          return;
+        }
+        if (!form.elements.part) return;
+        const target2 = host.getToken(form.elements.target.value || tokenId);
+        form.elements.part.innerHTML = target2 ? partsFor(target2).map(([key, label]) => '<option value="' + esc2(key) + '">' + esc2(label) + "</option>").join("") : "";
+      } });
+      if (!value) return;
+      check(tokenId);
+      const target = host.getToken(value.target || tokenId);
+      if (!target) throw new Error("Target no longer exists.");
+      const currentItem = host.tracker(check(tokenId)).odyssey.inventory.items.find((row) => row.id === id);
+      if (!currentItem) throw Error("Item no longer exists.");
+      const useOdyssey = host.getEffective ? host.getEffective(check(tokenId)) : effectiveOdyssey(host.tracker(check(tokenId)).odyssey), requirement = itemUseRequirement(useOdyssey, currentItem);
+      let attribute = "";
+      if (requirement.mode === "attribute") {
+        const choice = await formDialog("Use " + currentItem.name + " \xB7 choose characteristic", [{ name: "attribute", label: "Characteristic", value: "", required: true, options: [["", "Choose a characteristic"], ...ATTRIBUTES.map((key) => [key, key + " (" + (useOdyssey.attributes[key] || 0) + ")"])] }], { submitLabel: "Roll and use", message: "Unknown skill: " + requirement.skill + ". First pass a characteristic check, then d100 vs d100. A failed check spends one item without an effect." });
+        if (!choice) return;
+        attribute = choice.attribute;
+      }
+      const result = await host.useItem(tokenId, id, target.id, item.subtype === "repairkit" ? value.gear || "" : value.part || "", attribute);
+      status(result.summary, result.success ? "success" : "error");
+      return;
+    } else if (action === "throw-grenade") {
+      const item = host.tracker(token).odyssey.inventory.items.find((i) => i.id === id);
+      if (!item || item.subtype !== "grenade") throw new Error("Grenade no longer exists.");
+      if (!(item.blastRadius > 0)) throw new Error("This grenade has no blast radius. The GM sets it in the item editor.");
+      const useOdyssey = host.getEffective ? host.getEffective(token) : effectiveOdyssey(host.tracker(token).odyssey), requirement = itemUseRequirement(useOdyssey, item);
+      let attribute = "";
+      if (requirement.mode === "attribute") {
+        const choice = await formDialog("Throw " + item.name + " \xB7 choose characteristic", [{ name: "attribute", label: "Characteristic", value: "", required: true, options: [["", "Choose a characteristic"], ...ATTRIBUTES.map((key) => [key, key + " (" + (useOdyssey.attributes[key] || 0) + ")"])] }], { submitLabel: "Pick target spot", message: "Unknown skill: " + requirement.skill + ". First pass a characteristic check, then d100 vs d100." });
+        if (!choice) return;
+        attribute = choice.attribute;
+      }
+      const point = await host.pickPoint(tokenId);
+      if (!point) {
+        status("Throw cancelled; no grenade spent.", "info");
+        return;
+      }
+      const prep = await host.prepareThrow(tokenId, id, point, attribute);
+      const decision = await grenadeDialog(prep, getRole() === "GM", host);
+      if (!decision) {
+        status("Throw cancelled; no grenade spent.", "info");
+        return;
+      }
+      const result = await host.commitThrow(prep, decision);
+      status(result.summary, "success");
+      return;
+    } else if (action === "reload-weapon") {
+      const index = Number(node.dataset.index), ammoId = readSelect(panel, "data-reload-kind", index);
+      await mutate(tokenId, (t) => reloadMagazine(t.odyssey, index, ammoId), true);
+    } else if (action === "delete-item") {
+      const yes = await formDialog("Remove item?", [], { danger: true, message: "This removes the item from this token." });
+      if (!yes) return;
+      await mutate(tokenId, (t) => {
+        unequipItem(t, id);
+        t.odyssey.inventory.items = t.odyssey.inventory.items.filter((i) => i.id !== id);
+      }, true);
+    } else if (action === "consume") await mutate(tokenId, (t) => consumeItem(t, id));
+    else if (action === "equip") {
+      const part = readSelect(panel, "data-equip-part", id);
+      await mutate(tokenId, (t) => equipItem(t, id, part, getRole() === "GM"));
+    } else if (action === "unequip") await mutate(tokenId, (t) => unequipItem(t, id, getRole() === "GM"));
+    else if (action === "add-mag") {
+      const value = await formDialog("New magazine", [{ name: "name", label: "Name", required: true, value: "Magazine" }, { name: "capacity", label: "Capacity", type: "number", min: 1, max: 999, value: 6 }]);
+      if (!value) return;
+      const magazine = { id: newId(), name: value.name, capacity: Number(value.capacity), loaded: 0, loadedAmmoId: "" };
+      await mutate(tokenId, (t) => {
+        if (t.odyssey.inventory.magazines.length >= 200) throw new Error("Magazine limit is 200.");
+        t.odyssey.inventory.magazines.push(magazine);
+      }, true);
+    } else if (action === "set-mag-rounds") {
+      const tracker = host.tracker(check(tokenId, true)), o = tracker.odyssey;
+      const mag = o.inventory.magazines.find((m) => m.id === id);
+      if (!mag) throw new Error("Magazine no longer exists.");
+      const weapon = o.weapons.ranged.find((w) => w.magazineId === id);
+      const ammo = o.ammunition.filter((a) => !weapon || Array.isArray(weapon.acceptedMagazineIds) || weapon.ammoIds.includes(a.id));
+      const value = await formDialog("GM \xB7 Set magazine rounds", [
+        { name: "rounds", label: "Rounds (0\u2013" + mag.capacity + ")", type: "number", min: 0, max: mag.capacity, value: mag.loaded, required: true },
+        { name: "ammoId", label: "Ammunition type", value: mag.loadedAmmoId, options: [["", "Empty / no ammunition"], ...ammo.map((a) => [a.id, a.name])] }
+      ], { message: "Direct GM correction. Ammunition reserve is not changed; this is not a reload." });
+      if (!value) return;
+      await mutate(tokenId, (t) => setMagazineRounds(t.odyssey, id, Number(value.rounds), value.ammoId), true);
+    } else if (action === "fill-mag") {
+      const ammoId = readSelect(panel, "data-mag-ammo", id);
+      await mutate(tokenId, (t) => fillMagazine(t.odyssey, id, ammoId), true);
+    } else if (action === "empty-mag") await mutate(tokenId, (t) => emptyMagazine(t.odyssey, id), true);
+    else if (action === "delete-mag") await mutate(tokenId, (t) => {
+      emptyMagazine(t.odyssey, id);
+      t.odyssey.inventory.magazines = t.odyssey.inventory.magazines.filter((m) => m.id !== id);
+    }, true);
+    else if (action === "mount-mag") {
+      const index = Number(node.dataset.index), magId = readSelect(panel, "data-weapon-mag", index);
+      await mutate(tokenId, (t) => swapMagazine(t.odyssey, index, magId), true);
+    } else if (action === "save-template") {
+      const value = await formDialog("Save character template", [{ name: "name", label: "Template name", required: true, value: token.name || "Character" }], { message: "Saves a healthy character. Owner, target, history and bridge events are excluded." });
+      if (!value) return;
+      if (storageError) throw new Error("Export the unreadable local library before importing a replacement. " + storageError);
+      const current2 = check(tokenId);
+      const template = makeTemplate(value.name, host.tracker(current2));
+      saveLibrary(mergeLibraries(library, { ...emptyLibrary(), templates: [template] }));
+    } else if (action === "export-library") {
+      const json = storageError ? window.localStorage.getItem(LIBRARY_STORAGE_KEY) : JSON.stringify(library, null, 2);
+      download("odyssey-templates.json", json || "{}");
+      return;
+    } else if (action === "import-library") {
+      const input = document.createElement("input");
+      input.type = "file";
+      input.accept = ".json,application/json";
+      input.onchange = async () => {
+        try {
+          const file = input.files?.[0];
+          if (!file) return;
+          if (file.size > 4 * 1024 * 1024) throw new Error("Library must be under 4 MB.");
+          const incoming = normalizeLibrary(JSON.parse(await file.text()), sanitize);
+          if (storageError) {
+            const yes = await formDialog("Replace unreadable library?", [], { danger: true, message: "Export your existing JSON first. This replaces the unreadable local copy." });
+            if (!yes) return;
+            saveLibrary(incoming);
+          } else saveLibrary(mergeLibraries(library, incoming));
+          status("Template library imported.", "success");
+        } catch (e) {
+          status(e.message, "error");
+        }
+      };
+      input.click();
+      return;
+    } else if (action === "apply-template") {
+      const template = library.templates.find((t) => t.id === id);
+      if (!template) throw new Error("Template no longer exists.");
+      const yes = await formDialog(`Apply ${template.name}?`, [], { danger: true, message: "Replaces body, attributes, skills, weapons and inventory on this token. Destination owner and history are preserved. Saved attack target is cleared." });
+      if (!yes) return;
+      const source = check(tokenId, true), next = instantiateTemplate(host.tracker(source), template, sanitize);
+      await mutate(tokenId, (t) => {
+        t.enabled = next.enabled;
+        t.minor = next.minor;
+        t.serious = next.serious;
+        t.body = next.body;
+        t.odyssey = { ...next.odyssey, owner: t.odyssey.owner };
+      }, true);
+      host.resetDraft?.(tokenId);
+    } else if (action === "rename-template" || action === "duplicate-template") {
+      const t = library.templates.find((t2) => t2.id === id);
+      if (!t) throw new Error("Template no longer exists.");
+      const value = await formDialog(action === "rename-template" ? "Rename template" : "Duplicate template", [{ name: "name", label: "Name", required: true, value: t.name + (action === "duplicate-template" ? " copy" : "") }]);
+      if (!value) return;
+      const copy = { ...structuredClone(t), name: value.name.trim(), updatedAt: (/* @__PURE__ */ new Date()).toISOString() };
+      const next = structuredClone(library);
+      if (action === "duplicate-template") {
+        copy.id = newId();
+        next.templates.push(copy);
+      } else next.templates = next.templates.map((x) => x.id === id ? copy : x);
+      saveLibrary(normalizeLibrary(next, sanitize));
+    } else if (action === "delete-template") {
+      const yes = await formDialog("Remove template?", [], { danger: true, message: "Existing characters are unaffected." });
+      if (!yes) return;
+      saveLibrary({ ...library, templates: library.templates.filter((t) => t.id !== id) });
+    } else if (action === "account-save") {
+      if (!library.templates.length) throw new Error("Save at least one template first.");
+      const items = library.templates.map((t) => buildText().name(t.name).plainText(t.name).position({ x: 0, y: 0 }).metadata({ [LIBRARY_ITEM_KEY]: { ...emptyLibrary(), templates: [t] } }).build());
+      await OBR2.assets.uploadScenes([buildSceneUpload().name("Odyssey Templates").items(items).build()], true);
+      status("Assets folder picker closed. Verify the library snapshot in your Owlbear account.", "info");
+      return;
+    } else if (action === "account-load") {
+      const scenes = await OBR2.assets.downloadScenes(true, "Odyssey Templates");
+      if (!scenes?.length) return;
+      const incoming = libraryFromScenes(scenes, sanitize);
+      if (storageError) {
+        const yes = await formDialog("Replace unreadable library?", [], { danger: true, message: "Export your existing JSON before replacing it with the account snapshot." });
+        if (!yes) return;
+        saveLibrary(incoming);
+      } else saveLibrary(mergeLibraries(library, incoming));
+    }
+    status("Saved.", "success");
+  }
+  document.addEventListener("click", (event) => {
+    const node = event.target.closest?.("[data-od-action]");
+    if (!node || node.disabled || busy) return;
+    busy = true;
+    document.querySelectorAll("[data-od-action]").forEach((e) => {
+      if (e instanceof HTMLButtonElement) e.disabled = true;
+    });
+    handle(node.dataset.odAction, node).catch((e) => status(e.message, "error")).finally(() => {
+      busy = false;
+      render2();
+      if (node.isConnected) node.disabled = false;
+    });
+  });
+  const reload = () => {
+    try {
+      library = readLibrary(window.localStorage, sanitize);
+      storageError = "";
+      render2();
+    } catch (e) {
+      storageError = e.message;
+      render2();
+    }
+  };
+  window.addEventListener("storage", (event) => {
+    if (event.key === LIBRARY_STORAGE_KEY) reload();
+  });
+  const disabledWhileBusy = (html) => busy ? html.replaceAll("<button ", "<button disabled ").replaceAll("<select ", "<select disabled ").replaceAll("<input ", "<input disabled ") : html;
+  return { renderVehicle: (token) => {
+    const vehicle = host.tracker(token).odyssey.vehicle;
+    if (!vehicle?.enabled && getRole() !== "GM") return "";
+    const driver = vehicle?.pilotTokenId && getToken(vehicle.pilotTokenId), canExit = getRole() === "GM" || driver && canControl(driver);
+    return '<div class="cp-screen cp-row od-vehicle"><span class="cp-section-title">Vehicle</span>' + (vehicle?.enabled ? vehicle.pilotTokenId ? '<span class="cp-pill">Driver: ' + esc2(driver?.name || "Unavailable") + "</span>" + (canExit ? '<button type="button" data-od-action="vehicle-exit" title="Exit vehicle">Exit vehicle</button>' : "") : '<span class="cp-muted">No driver</span><button type="button" data-od-action="vehicle-enter" title="Enter vehicle">Enter vehicle</button>' : "") + (getRole() === "GM" ? '<button type="button" data-od-action="vehicle-toggle" title="' + (vehicle?.enabled ? "Make ordinary character" : "Mark as vehicle") + '">' + (vehicle?.enabled ? "Make ordinary character" : "Mark as vehicle") + "</button>" : "") + "</div>";
+  }, syncPool: schedulePoolScan, isBusy: () => busy, renderInventory: (tracker) => disabledWhileBusy(inventoryView(tracker, getRole() === "GM", recipientsFor(host.getToken()))), renderTemplates: () => getRole() !== "GM" ? "" : disabledWhileBusy(`${storageError ? `<p class="cp-banner err">Local library could not be read: ${esc2(storageError)}. Export JSON before replacing it.</p>` : ""}${templatesView(library, getRole() === "GM")}`) };
+}
+
 // main.js
 var DEBUG_LOG_KEY = "com.codex.body-hp/debugLog";
 var DEBUG_BROADCAST_CHANNEL = "com.codex.body-hp/debug";
@@ -8011,7 +8197,8 @@ var targetPickState = {
   previousToolId: "",
   previousModeId: void 0,
   toolReady: false,
-  restoring: false
+  restoring: false,
+  pointResolve: null
 };
 function rebuildSceneCaches() {
   characterListCache = sortCharacters(sceneItems.filter(isCharacterToken));
@@ -9262,6 +9449,8 @@ async function restorePreviousTool() {
   }
 }
 async function stopTargetPick(statusMessage = "", statusKind = "info") {
+  const pendingPoint = targetPickState.pointResolve;
+  targetPickState.pointResolve = null;
   const wasActive = targetPickState.active;
   targetPickState.active = false;
   targetPickState.attackerTokenId = null;
@@ -9276,6 +9465,7 @@ async function stopTargetPick(statusMessage = "", statusKind = "info") {
   if (statusMessage) {
     setStatus(statusMessage, statusKind);
   }
+  pendingPoint?.(null);
 }
 async function ensureTargetPickerTool() {
   if (targetPickState.toolReady) return;
@@ -9293,11 +9483,18 @@ async function ensureTargetPickerTool() {
       const source = getCharacterById(targetPickState.attackerTokenId);
       if (!source || !canUseToken(source)) return;
       const hovered = event.target && isCharacterToken(event.target) && event.target.visible !== false ? getCharacterById(event.target.id) || event.target : null;
-      const target = hovered || event.pointerPosition;
+      const target = targetPickState.pointResolve ? event.pointerPosition : hovered || event.pointerPosition;
       if (target) targetDistance.preview(source, target);
     },
     onToolClick: async (_context, event) => {
       if (!targetPickState.active) return false;
+      if (targetPickState.pointResolve) {
+        const resolve = targetPickState.pointResolve, point = event.pointerPosition;
+        targetPickState.pointResolve = null;
+        await stopTargetPick();
+        resolve(point ? { x: point.x, y: point.y } : null);
+        return false;
+      }
       const attacker = getCharacterById(targetPickState.attackerTokenId);
       const clickedTargetId = event.target?.id ?? "";
       const liveItems = clickedTargetId ? await lib_default.scene.items.getItems() : [];
@@ -11050,6 +11247,167 @@ async function transferCharacterEntry(sourceId, targetId, type, entryId, quantit
   }
   return { summary };
 }
+var GRENADE_BLAST_KEY = "com.codex.body-hp/grenade-blast";
+async function sceneMeasure() {
+  const scale = await lib_default.scene.grid.getScale();
+  return async (from, to) => distanceMeters(await lib_default.scene.grid.getDistance(from, to), scale);
+}
+var tokenCenter = async (token) => (await lib_default.scene.items.getItemBounds([token.id])).center;
+async function clearGrenadeBlast() {
+  try {
+    const ids = (await lib_default.scene.local.getItems()).filter((i) => i.metadata?.[GRENADE_BLAST_KEY]).map((i) => i.id);
+    if (ids.length) await lib_default.scene.local.deleteItems(ids);
+  } catch (error) {
+    console.warn("[Odyssey] Could not clear blast preview", error);
+  }
+}
+async function showGrenadeBlast(center, radiusMeters) {
+  await clearGrenadeBlast();
+  if (!center) return;
+  try {
+    const [dpi, scale] = await Promise.all([lib_default.scene.grid.getDpi(), lib_default.scene.grid.getScale()]), perCell = distanceMeters(1, scale);
+    if (!perCell) return;
+    const radius = radiusMeters / perCell * dpi;
+    const shape = buildShape().shapeType("CIRCLE").width(radius * 2).height(radius * 2).position(center).fillColor("#ff5a3d").fillOpacity(0.22).strokeColor("#ff5a3d").strokeOpacity(0.9).strokeWidth(3).layer("DRAWING").locked(true).disableHit(true).metadata({ [GRENADE_BLAST_KEY]: true }).build();
+    await lib_default.scene.local.addItems([shape]);
+  } catch (error) {
+    console.warn("[Odyssey] Could not draw blast preview", error);
+  }
+}
+async function pickGrenadePoint(sourceId) {
+  const source = getCharacterById(sourceId);
+  if (!source || !canUseToken(source)) throw new Error("Character is unavailable.");
+  if (targetPickState.active) await stopTargetPick();
+  targetPickState.previousToolId = await lib_default.tool.getActiveTool();
+  targetPickState.previousModeId = await lib_default.tool.getActiveToolMode();
+  targetPickState.attackerTokenId = source.id;
+  targetPickState.active = true;
+  measuredTargetDistance = null;
+  await ensureTargetPickerTool();
+  const picked = new Promise((resolve) => {
+    targetPickState.pointResolve = resolve;
+  });
+  await lib_default.tool.activateTool(TARGET_PICK_TOOL_ID);
+  await lib_default.tool.activateMode(TARGET_PICK_TOOL_ID, TARGET_PICK_MODE_ID);
+  scheduleRender();
+  setStatus("Click the map where the grenade should land. Esc cancels.", "info");
+  return picked;
+}
+var checkStagesText = (check) => check.stages.map((stage) => stage.kind === "attribute" ? `${stage.name}: ${stage.result.roll} vs ${stage.result.finalAttribute} (${stage.result.result})` : `${stage.name}: ${stage.result.totalPrimary} vs ${stage.result.totalSecondary} (${stage.result.result})`).join(" \u2192 ");
+async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
+  const source = getCharacterById(sourceId);
+  if (!source || !canUseToken(source)) throw new Error("Character is unavailable.");
+  const odyssey = getOdysseyData2(source), item = getTrackerData(source).odyssey.inventory.items.find((i) => i.id === itemId);
+  if (!item || item.subtype !== "grenade" || item.quantity < 1) throw new Error("No grenade available.");
+  if (odyssey.pilotMissing) throw new Error("Vehicle driver is unavailable.");
+  if (!(item.blastRadius > 0)) throw new Error("This grenade has no blast radius. Set it in the item editor.");
+  const measure = await sceneMeasure(), origin = await tokenCenter(source), distance = await measure(origin, aim);
+  if (distance == null) throw new Error("Set scene ruler units to metres or feet to measure the throw.");
+  if (item.throwRange > 0 && distance > item.throwRange) throw new Error(`Out of range: ${Math.round(distance * 10) / 10} m, this grenade reaches ${item.throwRange} m.`);
+  const check = resolveItemUseCheck({ odyssey, item, attribute, rollCharacter: rollCharacterCheck, rollSkill: rollSkillCheck });
+  const resolution = throwResolution(check, distance);
+  const [dpi, scale] = await Promise.all([lib_default.scene.grid.getDpi(), lib_default.scene.grid.getScale()]), pxPerMeter = dpi / distanceMeters(1, scale);
+  const offset = scatterOffset(Math.random(), Math.random());
+  const points = { aimed: aim, thrower: origin, scatter: { x: aim.x + offset.dx * pxPerMeter, y: aim.y + offset.dy * pxPerMeter } };
+  const tokens = (await lib_default.scene.items.getItems()).filter(isCharacterToken);
+  const options = {};
+  for (const key of /* @__PURE__ */ new Set([resolution.landing, "aimed", "thrower"])) {
+    const hits = await blastTargets(points[key], tokens, item.blastRadius, async (point, token) => measure(point, await tokenCenter(token)));
+    options[key] = { center: points[key], affected: hits.map(({ token, meters }) => ({ id: token.id, name: token.visible === false && playerRole !== "GM" ? "Hidden character" : getCharacterName(token), meters: Math.round(meters * 10) / 10 })) };
+  }
+  return {
+    sourceId,
+    itemId,
+    itemName: item.name,
+    radius: item.blastRadius,
+    distance: Math.round(distance * 10) / 10,
+    proposed: resolution.landing,
+    crit: resolution.crit,
+    noDodge: resolution.noDodge,
+    rolled: check.mode !== "none",
+    success: check.success,
+    rolls: checkStagesText(check),
+    options
+  };
+}
+function applyGrenadeBlast(data, item, avoided) {
+  var _a;
+  const notes = [];
+  if (item.blastDamage > 0) {
+    const part = data.body?.Torso;
+    if (!part) notes.push("no Torso");
+    else {
+      const special = data.body[SPECIAL_PART_NAME], specialActive = hasConfiguredSpecial(data) && (Number(special?.max) || 0) > 0 && (Number(special?.current) || 0) > 0;
+      const armor = effectiveArmor((Number(part.armor) || 0) + (specialActive ? Number(special.armor) || 0 : 0), item.blastPenetration);
+      const damage = blastDamage(item, armor, avoided), before = getNormalizedPartState(part);
+      const resolved = projectDamageWithSpecialProtection({ specialPart: special ?? null, targetPart: part, damage, targetPartName: "Torso" });
+      const projected = resolved.projectedTargetState, equipmentCrit = projected.critApplied || 0;
+      if (resolved.specialActive && special) {
+        setCombinedPartHp(data, SPECIAL_PART_NAME, resolved.specialProjectedState.current);
+        special.minor = resolved.specialProjectedState.minor;
+        special.serious = resolved.specialProjectedState.serious;
+      }
+      if (equipmentCrit) {
+        absorbEquipmentCritical(data, "Torso", equipmentCrit);
+        projected.current = Math.max(0, before.current - equipmentCrit);
+      }
+      part.current = projected.current;
+      part.minor = projected.minor;
+      part.serious = projected.serious;
+      notes.push(`Torso: ${damage.label.replace(/\.$/, "")}`);
+    }
+  }
+  if (hasBlastEffect(item)) {
+    (_a = data.odyssey).effects ?? (_a.effects = []);
+    if (data.odyssey.effects.length >= 100) notes.push("too many active effects");
+    else {
+      data.odyssey.effects.push({ id: crypto.randomUUID(), name: item.name, bonuses: blastBonuses(item, avoided), ...item.effectDuration ? { duration: item.effectDuration } : {} });
+      notes.push(`effect${item.effectDuration ? " \xB7 " + item.effectDuration : ""}`);
+    }
+  }
+  return notes.join("; ") || "no effect";
+}
+async function commitGrenadeThrow(prep, { option, avoided = [] } = {}) {
+  const gm = playerRole === "GM", key = gm && option ? option : prep.proposed;
+  const chosen = key === "dud" ? null : prep.options[key];
+  if (key !== "dud" && !chosen) throw new Error("Unknown detonation point.");
+  const avoidedIds = new Set(gm && !prep.noDodge ? avoided : []);
+  const affected = chosen?.affected ?? [], ids = [.../* @__PURE__ */ new Set([prep.sourceId, ...affected.map((a) => a.id)])];
+  let lines = [], itemName = prep.itemName, actorName = "";
+  await queueTrackerWrite(prep.sourceId, () => lib_default.scene.items.updateItems(ids, (items) => {
+    const source = items.find((t) => t.id === prep.sourceId);
+    if (!source || !canUseToken(source)) throw new Error("Character is unavailable.");
+    const trackers = new Map(items.map((t) => [t.id, getTrackerData(t)])), sourceData = trackers.get(source.id);
+    const item = sourceData.odyssey.inventory.items.find((i) => i.id === prep.itemId);
+    if (!item || item.subtype !== "grenade" || item.quantity < 1) throw new Error("Grenade is no longer available.");
+    lines = [];
+    for (const hit of affected) {
+      const token = items.find((t) => t.id === hit.id);
+      if (!token) continue;
+      lines.push(`${hit.name} (${hit.meters} m${avoidedIds.has(hit.id) ? ", avoided" : ""}): ${applyGrenadeBlast(trackers.get(hit.id), item, avoidedIds.has(hit.id))}`);
+    }
+    item.quantity -= 1;
+    itemName = item.name;
+    actorName = getCharacterName(source);
+    const where2 = key === "dud" ? "dud" : key === "scatter" ? "scattered" : key === "thrower" ? "dropped at the thrower" : "on target";
+    sourceData.lastRoll = { eventId: 0, actorName, summary: `${item.name} \xB7 ${where2}${prep.rolls ? " \xB7 " + prep.rolls : ""}`, outcome: "item-use", total: 0, targetPart: "", timestamp: (/* @__PURE__ */ new Date()).toISOString(), source: "owlbear-extension" };
+    sourceData.history = [sourceData.lastRoll, ...sourceData.history || []].slice(0, 12);
+    for (const token of items) token.metadata[META_KEY] = sanitizeTrackerData(trackers.get(token.id));
+  }));
+  await syncState();
+  await Promise.all(ids.map(ensureOverlayForToken));
+  scheduleRender();
+  const where = key === "dud" ? "a dud: nothing explodes" : key === "scatter" ? "the throw goes wide" : key === "thrower" ? "the grenade drops at the thrower's feet" : "on target";
+  const crit = prep.crit === "success" ? " \u{1F3AF}" : prep.crit === "failure" ? " \u{1F480}" : "";
+  const summary = `${actorName} throws ${itemName}${crit}: ${where}. ${lines.length ? lines.join(" \xB7 ") : "Nobody is in the blast."}`;
+  try {
+    await pushDebugEntry(`${actorName} throws ${itemName}`, summary, "info");
+  } catch (error) {
+    console.warn("[Odyssey] Throw was saved; public log failed", error);
+  }
+  await clearGrenadeBlast();
+  return { summary };
+}
 async function useCharacterItem(sourceId, itemId, targetId, partName, attribute = "") {
   const effectId = crypto.randomUUID();
   let result, actorName;
@@ -11765,6 +12123,11 @@ lib_default.onReady(async () => {
       },
       useItem: useCharacterItem,
       transferEntry: transferCharacterEntry,
+      pickPoint: pickGrenadePoint,
+      prepareThrow: prepareGrenadeThrow,
+      commitThrow: commitGrenadeThrow,
+      showBlast: showGrenadeBlast,
+      clearBlast: clearGrenadeBlast,
       getToken: (id) => getCharacterById(id ?? activeTokenId),
       getRole: () => playerRole,
       canControl: canUseToken,

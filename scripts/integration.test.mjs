@@ -138,7 +138,7 @@ test('Armor absorbs critical wounds; medkits heal body, repair kits heal armor',
  assert.deepEqual(absorbEquipmentCritical(t,'Torso',3),{remaining:1,absorbed:2});assert.equal(t.body.Torso.armor,6);
  useItemOnTracker(t,{subtype:'medkit',healCritical:1},'Torso');assert.equal(t.body.Torso.current,3);assert.equal(t.odyssey.inventory.items[0].criticalDamage,2);assert.equal(t.body.Torso.minor,3);
  useItemOnTracker(t,{subtype:'repairkit',healCritical:1},'vest');assert.equal(t.body.Torso.current,4);assert.equal(t.odyssey.inventory.items[0].criticalDamage,1);assert.equal(t.body.Torso.armor,18);
- assert.throws(()=>useItemOnTracker(t,{subtype:'grenade'},'Torso'),/placeholder/);
+ assert.throws(()=>useItemOnTracker(t,{subtype:'grenade'},'Torso'),/Throw grenades/);
 });
 test('Type conversion restores body stats; loaded ammo cannot disappear',()=>{
  let t=sanitize(legacy());saveInventoryEntry(t,null,{kind:'implant',name:'Frame',quantity:1,armor:3,criticalMax:4,slot:'any'},'frame');t=sanitize(t);equipItem(t,'frame','Torso');

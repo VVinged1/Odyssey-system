@@ -64,11 +64,14 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
     const kind=form.elements.kind.value;values.kind=kind;
     let html='';
     if(kind==='consumable') {
-      html+=select('subtype','Use type',[['grenade','Grenade · placeholder'],['medkit','Medkit'],['repairkit','Repair kit'],['stim','Stim']],values.subtype||'grenade');
+      html+=select('subtype','Use type',[['grenade','Grenade'],['medkit','Medkit'],['repairkit','Repair kit'],['stim','Stim']],values.subtype||'grenade');
       html+='<label>Use skill · optional<input name="useSkill" maxlength="80" list="od-item-use-skills" value="'+esc(values.useSkill||'')+'" placeholder="None · no check"></label><datalist id="od-item-use-skills">'+skillChoices.map(([key,label])=>'<option value="'+esc(label)+'"></option>').join('')+'</datalist><p class="cp-muted">Known skill: skill check. Unknown skill: choose a characteristic, then d100 vs d100. Failed checks spend the item.</p>';
       if(['medkit','repairkit'].includes(values.subtype))html+=field('healCritical','Critical wounds restored',values.healCritical??1,'number');
       if(values.subtype==='stim')html+=bonusEditor(values.bonuses,false);
-      if(!values.subtype||values.subtype==='grenade')html+='<p class="cp-muted">Grenades have no action yet.</p>';
+      if(!values.subtype||values.subtype==='grenade') {
+        const num=(name,label,value,{min=0,step=1}={})=>'<label>'+label+'<input name="'+name+'" type="number" min="'+min+'" max="999" step="'+step+'" value="'+esc(value??0)+'"></label>';
+        html+=num('blastRadius','Blast radius · m',values.blastRadius??3,{step:0.5})+num('throwRange','Throw range · m · 0 = unlimited',values.throwRange??0,{step:1})+num('blastDamage','Damage to Torso · 0 = none',values.blastDamage??0)+num('blastPenetration','Armor penetration',values.blastPenetration??0,{min:-99})+'<label>Effect duration · note<input name="effectDuration" maxlength="80" value="'+esc(values.effectDuration||'')+'" placeholder="e.g. 3 rounds"></label>'+bonusEditor(values.bonuses,true,false)+'<p class="cp-muted">Thrown at a spot on the map. Everyone in the radius is hit. Damage hits the Torso (armor reduced by penetration). Bonuses/penalties below become a temporary effect on everyone hit (use negative values); duration is only a note, remove the effect by hand. Set “Use skill” above (e.g. Throwing) for the throw check; without a skill the grenade always lands on target with no criticals. Within 5 m the grenade is rolled to the exact spot; criticals still apply.</p>';
+      }
     }
     if(kind==='resource')html+=bonusEditor(values.bonuses,true,false);
     if(kind==='ammo')html+=field('damage','Damage / round',values.damage??0,'number')+field('penetration','Armor penetration',values.penetration??0,'number');

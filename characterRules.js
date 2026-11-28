@@ -10,7 +10,7 @@ export function normalizeBonuses(raw) {
   return {attributes:clean(raw?.attributes,true),skills:clean(raw?.skills),...(Object.keys(skillCategories).length?{skillCategories}:{}),...(Object.keys(rangeReduction).length?{rangeReduction}:{})};
 }
 export function normalizeEffects(raw) {
-  const seen=new Set();return (Array.isArray(raw)?raw:[]).slice(0,100).filter(e=>e&&typeof e.id==='string'&&!seen.has(e.id)&&seen.add(e.id)).map(e=>({id:e.id.slice(0,120),name:String(e.name||'Effect').slice(0,120),bonuses:normalizeBonuses(e.bonuses),...(e.sourceItemId?{sourceItemId:String(e.sourceItemId).slice(0,120)}:{})}));
+  const seen=new Set();return (Array.isArray(raw)?raw:[]).slice(0,100).filter(e=>e&&typeof e.id==='string'&&!seen.has(e.id)&&seen.add(e.id)).map(e=>({id:e.id.slice(0,120),name:String(e.name||'Effect').slice(0,120),bonuses:normalizeBonuses(e.bonuses),...(e.duration?{duration:String(e.duration).slice(0,80)}:{}),...(e.sourceItemId?{sourceItemId:String(e.sourceItemId).slice(0,120)}:{})}));
 }
 export function equipmentFits(item,partName,part) {
   const slots=Array.isArray(item.slots)?item.slots:[item.slot||'any'];
@@ -160,7 +160,7 @@ export function setCombinedPartHp(tracker,partName,value) {
   part.current=goal;
 }
 export function useItemOnTracker(target,item,partName,effectId) {
-  if(item.subtype==='grenade')throw new Error('Grenades are a placeholder; no action is performed.');
+  if(item.subtype==='grenade')throw new Error('Throw grenades with the Throw action.');
   if(item.subtype==='stim'){target.odyssey.effects??=[];if(target.odyssey.effects.length>=100)throw new Error('Too many active effects.');target.odyssey.effects.push({id:effectId,name:item.name,bonuses:normalizeBonuses(item.bonuses)});return;}
   if(item.subtype==='repairkit') {
     const gear=target.odyssey.inventory.items.find(i=>i.id===partName&&['armor','shield'].includes(i.kind)&&i.quantity>0);

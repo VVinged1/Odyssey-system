@@ -18,6 +18,8 @@ const paths={
 };
 function iconFor(text) {
  if(/description/i.test(text))return 'info';
+ if(/throw/i.test(text))return 'target';
+ if(/detonate/i.test(text))return 'attack';
  if(/cancel|clear|remove|delete|unequip|detach|close/i.test(text))return 'close';
  if(/edit|rename|set rounds|set magazine/i.test(text))return 'edit';
  if(/duplicate/i.test(text))return 'copy';

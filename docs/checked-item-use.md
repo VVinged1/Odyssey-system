@@ -8,7 +8,7 @@ In the GM item editor, Usable items have an optional Use skill text field with c
 
 The checks use the item's actor, not the target being healed/repaired/buffed. Existing critical success/failure and tied-roll rules are unchanged. There are no new roll modifiers in this flow.
 
-Cancelling either dialog spends nothing. Invalid/unavailable targets, full-health body parts, undamaged armor, empty stock and the grenade placeholder fail validation before rolling or spending. Once a valid use is confirmed, one unit is spent on either success or check failure. The effect is applied only if every required stage passes. Failed repairs do not split an armor stack; failed stims add no active effect. Self-targeting uses one updated tracker snapshot so applying an effect cannot restore the spent item.
+Cancelling either dialog spends nothing. Invalid/unavailable targets, full-health body parts, undamaged armor, empty stock and grenade (use Throw…, see docs/grenades.md) fail validation before rolling or spending. Once a valid use is confirmed, one unit is spent on either success or check failure. The effect is applied only if every required stage passes. Failed repairs do not split an armor stack; failed stims add no active effect. Self-targeting uses one updated tracker snapshot so applying an effect cannot restore the spent item.
 
 The scene item update resolves the checks and commits the source inventory/history together with the successful target effect. Local tracker writes are queued per actor. Checked outcomes and all stages are saved in the actor's roll history and posted to the public log. A public-log failure does not undo or repeat a completed use; the result remains saved on the character.
 

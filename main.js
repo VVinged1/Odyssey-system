@@ -1,8 +1,9 @@
 import {playerBodyPartsView} from './ui/playerBodyParts.js';
 import {implantAttacks,resolveAbilitySkill,activateImplantAbility} from './implantAbilities.js';
-import {applyCheckedItemUse,itemUseSummary} from './itemUse.js';
+import {applyCheckedItemUse,itemUseSummary,resolveItemUseCheck} from './itemUse.js';
+import {throwResolution,scatterOffset,blastDamage,blastBonuses,hasBlastEffect,blastTargets} from './grenade.js';
 import {createFieldDrafts,createTokenWriteQueue} from './fieldDrafts.js';
-import {rangeAdjustment,rangeAdjustmentLabel} from './rangeRules.js';
+import {rangeAdjustment,rangeAdjustmentLabel,distanceMeters} from './rangeRules.js';
 import {createTargetDistance} from './targetDistance.js';
 import {arrangeCombatPanels} from './ui/combatLayout.js';
 import {installCompactButtons} from './ui/compactButtons.js';
@@ -13,7 +14,7 @@ import { attributeCards, skillCards, effectChips } from "./ui/characterView.js";
 import { installCharacterTools } from "./ui/characterTools.js";
 import { profileData } from "./profiles.js";
 import { swapMagazine } from "./inventory.js";
-import { Command, buildImage, buildPath, buildRuler } from "@owlbear-rodeo/sdk";
+import { Command, buildImage, buildPath, buildRuler, buildShape } from "@owlbear-rodeo/sdk";
 import { reloadMagazine, getAmmoShot, consumeAmmo, effectiveArmor } from "./ammunition.js";
 import {
   ABILITIES_SKILL_CATEGORY,
@@ -189,6 +190,7 @@ const targetPickState = {
   previousModeId: undefined,
   toolReady: false,
   restoring: false,
+  pointResolve: null,
 };
 
 function rebuildSceneCaches() {
@@ -1775,6 +1777,7 @@ async function restorePreviousTool() {
 }
 
 async function stopTargetPick(statusMessage = "", statusKind = "info") {
+  const pendingPoint = targetPickState.pointResolve;targetPickState.pointResolve = null; // a cancelled map-point pick resolves with null
   const wasActive = targetPickState.active;
   targetPickState.active = false;
   targetPickState.attackerTokenId = null;
@@ -1793,6 +1796,7 @@ async function stopTargetPick(statusMessage = "", statusKind = "info") {
   if (statusMessage) {
     setStatus(statusMessage, statusKind);
   }
+  pendingPoint?.(null);
 }
 
 async function ensureTargetPickerTool() {
@@ -1812,10 +1816,17 @@ async function ensureTargetPickerTool() {
       if(!targetPickState.active||!targetDistance)return;
       const source=getCharacterById(targetPickState.attackerTokenId);if(!source||!canUseToken(source))return;
       const hovered=event.target&&isCharacterToken(event.target)&&event.target.visible!==false?getCharacterById(event.target.id)||event.target:null;
-      const target=hovered||event.pointerPosition;if(target)targetDistance.preview(source,target);
+      const target=targetPickState.pointResolve?event.pointerPosition:(hovered||event.pointerPosition);if(target)targetDistance.preview(source,target);
     },
     onToolClick: async (_context, event) => {
       if (!targetPickState.active) return false;
+      if (targetPickState.pointResolve) { // grenade: any spot on the map
+        const resolve = targetPickState.pointResolve, point = event.pointerPosition;
+        targetPickState.pointResolve = null;
+        await stopTargetPick();
+        resolve(point ? {x: point.x, y: point.y} : null);
+        return false;
+      }
 
       const attacker = getCharacterById(targetPickState.attackerTokenId);
       const clickedTargetId = event.target?.id ?? "";
@@ -4752,6 +4763,149 @@ async function transferCharacterEntry(sourceId,targetId,type,entryId,quantity=1)
   return {summary};
 }
 
+// ---- Grenades -------------------------------------------------------------
+const GRENADE_BLAST_KEY = "com.codex.body-hp/grenade-blast";
+async function sceneMeasure() {
+  const scale = await OBR.scene.grid.getScale();
+  return async (from, to) => distanceMeters(await OBR.scene.grid.getDistance(from, to), scale);
+}
+const tokenCenter = async (token) => (await OBR.scene.items.getItemBounds([token.id])).center;
+async function clearGrenadeBlast() {
+  try {
+    const ids = (await OBR.scene.local.getItems()).filter((i) => i.metadata?.[GRENADE_BLAST_KEY]).map((i) => i.id);
+    if (ids.length) await OBR.scene.local.deleteItems(ids);
+  } catch (error) { console.warn("[Odyssey] Could not clear blast preview", error); }
+}
+async function showGrenadeBlast(center, radiusMeters) {
+  await clearGrenadeBlast();
+  if (!center) return;
+  try {
+    const [dpi, scale] = await Promise.all([OBR.scene.grid.getDpi(), OBR.scene.grid.getScale()]), perCell = distanceMeters(1, scale);
+    if (!perCell) return;
+    const radius = (radiusMeters / perCell) * dpi;
+    const shape = buildShape().shapeType("CIRCLE").width(radius * 2).height(radius * 2).position(center)
+      .fillColor("#ff5a3d").fillOpacity(0.22).strokeColor("#ff5a3d").strokeOpacity(0.9).strokeWidth(3)
+      .layer("DRAWING").locked(true).disableHit(true).metadata({ [GRENADE_BLAST_KEY]: true }).build();
+    await OBR.scene.local.addItems([shape]);
+  } catch (error) { console.warn("[Odyssey] Could not draw blast preview", error); }
+}
+// Resolves with a map point, or null when cancelled (Esc, tool change).
+async function pickGrenadePoint(sourceId) {
+  const source = getCharacterById(sourceId);
+  if (!source || !canUseToken(source)) throw new Error("Character is unavailable.");
+  if (targetPickState.active) await stopTargetPick();
+  targetPickState.previousToolId = await OBR.tool.getActiveTool();
+  targetPickState.previousModeId = await OBR.tool.getActiveToolMode();
+  targetPickState.attackerTokenId = source.id;
+  targetPickState.active = true;
+  measuredTargetDistance = null;
+  await ensureTargetPickerTool();
+  const picked = new Promise((resolve) => { targetPickState.pointResolve = resolve; });
+  await OBR.tool.activateTool(TARGET_PICK_TOOL_ID);
+  await OBR.tool.activateMode(TARGET_PICK_TOOL_ID, TARGET_PICK_MODE_ID);
+  scheduleRender();
+  setStatus("Click the map where the grenade should land. Esc cancels.", "info");
+  return picked;
+}
+const checkStagesText = (check) => check.stages.map((stage) => stage.kind === "attribute"
+  ? `${stage.name}: ${stage.result.roll} vs ${stage.result.finalAttribute} (${stage.result.result})`
+  : `${stage.name}: ${stage.result.totalPrimary} vs ${stage.result.totalSecondary} (${stage.result.result})`).join(" → ");
+
+// Rolls the throw and works out who is hit for every possible detonation point.
+// Nothing is written and no grenade is spent until commitGrenadeThrow.
+async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
+  const source = getCharacterById(sourceId);
+  if (!source || !canUseToken(source)) throw new Error("Character is unavailable.");
+  const odyssey = getOdysseyData(source), item = getTrackerData(source).odyssey.inventory.items.find((i) => i.id === itemId);
+  if (!item || item.subtype !== "grenade" || item.quantity < 1) throw new Error("No grenade available.");
+  if (odyssey.pilotMissing) throw new Error("Vehicle driver is unavailable.");
+  if (!(item.blastRadius > 0)) throw new Error("This grenade has no blast radius. Set it in the item editor.");
+  const measure = await sceneMeasure(), origin = await tokenCenter(source), distance = await measure(origin, aim);
+  if (distance == null) throw new Error("Set scene ruler units to metres or feet to measure the throw.");
+  if (item.throwRange > 0 && distance > item.throwRange) throw new Error(`Out of range: ${Math.round(distance * 10) / 10} m, this grenade reaches ${item.throwRange} m.`);
+  const check = resolveItemUseCheck({ odyssey, item, attribute, rollCharacter: rollCharacterCheck, rollSkill: rollSkillCheck });
+  const resolution = throwResolution(check, distance);
+  const [dpi, scale] = await Promise.all([OBR.scene.grid.getDpi(), OBR.scene.grid.getScale()]), pxPerMeter = dpi / distanceMeters(1, scale);
+  const offset = scatterOffset(Math.random(), Math.random());
+  const points = { aimed: aim, thrower: origin, scatter: { x: aim.x + offset.dx * pxPerMeter, y: aim.y + offset.dy * pxPerMeter } };
+  const tokens = (await OBR.scene.items.getItems()).filter(isCharacterToken);
+  const options = {};
+  for (const key of new Set([resolution.landing, "aimed", "thrower"])) {
+    const hits = await blastTargets(points[key], tokens, item.blastRadius, async (point, token) => measure(point, await tokenCenter(token)));
+    options[key] = { center: points[key], affected: hits.map(({ token, meters }) => ({ id: token.id, name: token.visible === false && playerRole !== "GM" ? "Hidden character" : getCharacterName(token), meters: Math.round(meters * 10) / 10 })) };
+  }
+  return { sourceId, itemId, itemName: item.name, radius: item.blastRadius, distance: Math.round(distance * 10) / 10, proposed: resolution.landing, crit: resolution.crit, noDodge: resolution.noDodge,
+    rolled: check.mode !== "none", success: check.success, rolls: checkStagesText(check), options };
+}
+
+// Torso damage (special/equipment aware, like a normal hit) and the item's effect.
+function applyGrenadeBlast(data, item, avoided) {
+  const notes = [];
+  if (item.blastDamage > 0) {
+    const part = data.body?.Torso;
+    if (!part) notes.push("no Torso");
+    else {
+      const special = data.body[SPECIAL_PART_NAME], specialActive = hasConfiguredSpecial(data) && (Number(special?.max) || 0) > 0 && (Number(special?.current) || 0) > 0;
+      const armor = effectiveArmor((Number(part.armor) || 0) + (specialActive ? Number(special.armor) || 0 : 0), item.blastPenetration);
+      const damage = blastDamage(item, armor, avoided), before = getNormalizedPartState(part);
+      const resolved = projectDamageWithSpecialProtection({ specialPart: special ?? null, targetPart: part, damage, targetPartName: "Torso" });
+      const projected = resolved.projectedTargetState, equipmentCrit = projected.critApplied || 0;
+      if (resolved.specialActive && special) {
+        setCombinedPartHp(data, SPECIAL_PART_NAME, resolved.specialProjectedState.current);
+        special.minor = resolved.specialProjectedState.minor; special.serious = resolved.specialProjectedState.serious;
+      }
+      if (equipmentCrit) { absorbEquipmentCritical(data, "Torso", equipmentCrit); projected.current = Math.max(0, before.current - equipmentCrit); }
+      part.current = projected.current; part.minor = projected.minor; part.serious = projected.serious;
+      notes.push(`Torso: ${damage.label.replace(/\.$/, "")}`);
+    }
+  }
+  if (hasBlastEffect(item)) {
+    data.odyssey.effects ??= [];
+    if (data.odyssey.effects.length >= 100) notes.push("too many active effects");
+    else {
+      data.odyssey.effects.push({ id: crypto.randomUUID(), name: item.name, bonuses: blastBonuses(item, avoided), ...(item.effectDuration ? { duration: item.effectDuration } : {}) });
+      notes.push(`effect${item.effectDuration ? " · " + item.effectDuration : ""}`);
+    }
+  }
+  return notes.join("; ") || "no effect";
+}
+
+// Spends the grenade and applies the blast to every affected token in one write.
+async function commitGrenadeThrow(prep, { option, avoided = [] } = {}) {
+  const gm = playerRole === "GM", key = gm && option ? option : prep.proposed;
+  const chosen = key === "dud" ? null : prep.options[key];
+  if (key !== "dud" && !chosen) throw new Error("Unknown detonation point.");
+  const avoidedIds = new Set(gm && !prep.noDodge ? avoided : []);
+  const affected = chosen?.affected ?? [], ids = [...new Set([prep.sourceId, ...affected.map((a) => a.id)])];
+  let lines = [], itemName = prep.itemName, actorName = "";
+  await queueTrackerWrite(prep.sourceId, () => OBR.scene.items.updateItems(ids, (items) => {
+    const source = items.find((t) => t.id === prep.sourceId);
+    if (!source || !canUseToken(source)) throw new Error("Character is unavailable.");
+    const trackers = new Map(items.map((t) => [t.id, getTrackerData(t)])), sourceData = trackers.get(source.id);
+    const item = sourceData.odyssey.inventory.items.find((i) => i.id === prep.itemId);
+    if (!item || item.subtype !== "grenade" || item.quantity < 1) throw new Error("Grenade is no longer available.");
+    lines = [];
+    for (const hit of affected) {
+      const token = items.find((t) => t.id === hit.id);
+      if (!token) continue;
+      lines.push(`${hit.name} (${hit.meters} m${avoidedIds.has(hit.id) ? ", avoided" : ""}): ${applyGrenadeBlast(trackers.get(hit.id), item, avoidedIds.has(hit.id))}`);
+    }
+    item.quantity -= 1;
+    itemName = item.name; actorName = getCharacterName(source);
+    const where = key === "dud" ? "dud" : key === "scatter" ? "scattered" : key === "thrower" ? "dropped at the thrower" : "on target";
+    sourceData.lastRoll = { eventId: 0, actorName, summary: `${item.name} · ${where}${prep.rolls ? " · " + prep.rolls : ""}`, outcome: "item-use", total: 0, targetPart: "", timestamp: new Date().toISOString(), source: "owlbear-extension" };
+    sourceData.history = [sourceData.lastRoll, ...(sourceData.history || [])].slice(0, 12);
+    for (const token of items) token.metadata[META_KEY] = sanitizeTrackerData(trackers.get(token.id));
+  }));
+  await syncState(); await Promise.all(ids.map(ensureOverlayForToken)); scheduleRender();
+  const where = key === "dud" ? "a dud: nothing explodes" : key === "scatter" ? "the throw goes wide" : key === "thrower" ? "the grenade drops at the thrower's feet" : "on target";
+  const crit = prep.crit === "success" ? " 🎯" : prep.crit === "failure" ? " 💀" : "";
+  const summary = `${actorName} throws ${itemName}${crit}: ${where}. ${lines.length ? lines.join(" · ") : "Nobody is in the blast."}`;
+  try { await pushDebugEntry(`${actorName} throws ${itemName}`, summary, "info"); } catch (error) { console.warn("[Odyssey] Throw was saved; public log failed", error); }
+  await clearGrenadeBlast();
+  return { summary };
+}
+
 async function useCharacterItem(sourceId,itemId,targetId,partName,attribute='') {
   const effectId=crypto.randomUUID();let result,actorName;
   await queueTrackerWrite(sourceId,()=>OBR.scene.items.updateItems([...new Set([sourceId,targetId])],items=>{
@@ -5486,7 +5640,7 @@ OBR.onReady(async () => {
       defaultHeight: 860,
     });
     characterTools = installCharacterTools({OBR, sanitize:sanitizeTrackerData, tracker:getTrackerData,
-      getPoolTokens:async()=>(await OBR.scene.items.getItems()).filter(isCharacterToken),getTokens:()=>characterListCache,getEffective:getOdysseyData,activateAbility:async(tokenId,itemId,abilityId)=>{await updateTrackerData(tokenId,current=>{const next=structuredClone(current);activateImplantAbility(next,itemId,abilityId);return next;});await syncState();scheduleRender();}, setVehicle:setVehicleState, selectImplantAttack:(tokenId,key)=>{const token=getCharacterById(tokenId),weapon=getWeaponByName(token,key);syncAttackWeaponInputs(tokenId,key,weapon.damage,weapon.accuracy);const skill=resolveAbilitySkill(getOdysseyData(token),weapon.boundSkill);if(skill)saveAttackDraftValue(tokenId,'skill',skill);scheduleRender();}, useItem:useCharacterItem, transferEntry:transferCharacterEntry, getToken:id => getCharacterById(id ?? activeTokenId), getRole:() => playerRole,
+      getPoolTokens:async()=>(await OBR.scene.items.getItems()).filter(isCharacterToken),getTokens:()=>characterListCache,getEffective:getOdysseyData,activateAbility:async(tokenId,itemId,abilityId)=>{await updateTrackerData(tokenId,current=>{const next=structuredClone(current);activateImplantAbility(next,itemId,abilityId);return next;});await syncState();scheduleRender();}, setVehicle:setVehicleState, selectImplantAttack:(tokenId,key)=>{const token=getCharacterById(tokenId),weapon=getWeaponByName(token,key);syncAttackWeaponInputs(tokenId,key,weapon.damage,weapon.accuracy);const skill=resolveAbilitySkill(getOdysseyData(token),weapon.boundSkill);if(skill)saveAttackDraftValue(tokenId,'skill',skill);scheduleRender();}, useItem:useCharacterItem, transferEntry:transferCharacterEntry, pickPoint:pickGrenadePoint, prepareThrow:prepareGrenadeThrow, commitThrow:commitGrenadeThrow, showBlast:showGrenadeBlast, clearBlast:clearGrenadeBlast, getToken:id => getCharacterById(id ?? activeTokenId), getRole:() => playerRole,
       canControl:canUseToken, update:updateTrackerData, refreshOverlay:ensureOverlayForToken,
       render:scheduleRender, status:setStatus, download:downloadTextFile,
       resetDraft:id => { pendingFieldDrafts.clear(id);attackFormDrafts.delete(id); for (const [key,timer] of inputAutosaveTimers) { if (key.startsWith(id+"|")) {clearTimeout(timer);inputAutosaveTimers.delete(key);} } },

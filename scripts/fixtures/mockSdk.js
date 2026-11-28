@@ -23,6 +23,7 @@ const OBR={isReady:true,isAvailable:true,onReady:fn=>{setTimeout(fn,0);return()=
 function builder(type){const data={id:crypto.randomUUID(),type,metadata:{},position:{x:0,y:0},layer:'DRAWING'};const proxy=new Proxy({},{get(_,key){if(key==='build')return()=>structuredClone(data);return value=>{data[key]=value;return proxy;};}});return proxy;}
 export const buildText=()=>builder('TEXT');
 export const buildPath=()=>builder('PATH');
+export const buildShape=()=>builder('SHAPE');
 export const buildRuler=()=>builder('RULER');
 export const buildImage=()=>builder('IMAGE');
 export function buildSceneUpload(){const data={name:'',items:[]};const proxy=new Proxy({},{get(_,key){if(key==='build')return()=>structuredClone(data);return value=>{data[key]=value;return proxy;};}});return proxy;}

@@ -11322,11 +11322,25 @@ async function sceneMeasure() {
 }
 var tokenCenter = async (token) => (await lib_default.scene.items.getItemBounds([token.id])).center;
 var grenadeBlast = null;
-var grenadeBlastMoving = false;
-var grenadeBlastNext = null;
-async function clearGrenadeBlast() {
+var blastWanted;
+var blastRunner = null;
+function requestGrenadeBlast(wanted) {
+  blastWanted = wanted;
+  blastRunner ?? (blastRunner = (async () => {
+    try {
+      while (blastWanted !== void 0) {
+        const next = blastWanted;
+        blastWanted = void 0;
+        await applyGrenadeBlastRequest(next);
+      }
+    } finally {
+      blastRunner = null;
+    }
+  })());
+  return blastRunner;
+}
+async function removeGrenadeBlastShapes() {
   grenadeBlast = null;
-  grenadeBlastNext = null;
   try {
     const ids = (await lib_default.scene.local.getItems()).filter((i) => i.metadata?.[GRENADE_BLAST_KEY]).map((i) => i.id);
     if (ids.length) await lib_default.scene.local.deleteItems(ids);
@@ -11334,46 +11348,33 @@ async function clearGrenadeBlast() {
     console.warn("[Odyssey] Could not clear blast preview", error);
   }
 }
-async function showGrenadeBlast(center, radiusMeters) {
-  if (!center) {
-    await clearGrenadeBlast();
+async function applyGrenadeBlastRequest(wanted) {
+  if (!wanted) {
+    await removeGrenadeBlastShapes();
     return;
   }
-  if (grenadeBlast && grenadeBlast.radiusMeters === radiusMeters) {
-    await moveGrenadeBlast(center);
-    return;
-  }
-  await clearGrenadeBlast();
+  const { center, radiusMeters } = wanted;
   try {
+    if (grenadeBlast && grenadeBlast.radiusMeters === radiusMeters) {
+      const id = grenadeBlast.id;
+      await lib_default.scene.local.updateItems([id], (items) => {
+        for (const item of items) item.position = { x: center.x, y: center.y };
+      });
+      return;
+    }
+    await removeGrenadeBlastShapes();
     const [dpi, scale] = await Promise.all([lib_default.scene.grid.getDpi(), lib_default.scene.grid.getScale()]), perCell = distanceMeters(1, scale);
     if (!perCell) return;
     const radius = radiusMeters / perCell * dpi;
-    const shape = buildShape().shapeType("CIRCLE").width(radius * 2).height(radius * 2).position(center).fillColor("#ff5a3d").fillOpacity(0.22).strokeColor("#ff5a3d").strokeOpacity(0.9).strokeWidth(3).layer("DRAWING").locked(true).disableHit(true).metadata({ [GRENADE_BLAST_KEY]: true }).build();
+    const shape = buildShape().shapeType("CIRCLE").width(radius * 2).height(radius * 2).position({ x: center.x, y: center.y }).fillColor("#ff5a3d").fillOpacity(0.22).strokeColor("#ff5a3d").strokeOpacity(0.9).strokeWidth(3).layer("DRAWING").locked(true).disableHit(true).metadata({ [GRENADE_BLAST_KEY]: true }).build();
     await lib_default.scene.local.addItems([shape]);
-    grenadeBlast = { id: shape.id, radiusMeters, radiusPx: radius };
+    grenadeBlast = { id: shape.id, radiusMeters };
   } catch (error) {
     console.warn("[Odyssey] Could not draw blast preview", error);
   }
 }
-async function moveGrenadeBlast(center) {
-  if (!grenadeBlast || !center) return;
-  grenadeBlastNext = { x: center.x, y: center.y };
-  if (grenadeBlastMoving) return;
-  grenadeBlastMoving = true;
-  try {
-    while (grenadeBlastNext && grenadeBlast) {
-      const position = grenadeBlastNext, id = grenadeBlast.id;
-      grenadeBlastNext = null;
-      await lib_default.scene.local.updateItems([id], (items) => {
-        for (const item of items) item.position = position;
-      });
-    }
-  } catch (error) {
-    console.warn("[Odyssey] Could not move blast preview", error);
-  } finally {
-    grenadeBlastMoving = false;
-  }
-}
+var showGrenadeBlast = (center, radiusMeters) => requestGrenadeBlast(center ? { center, radiusMeters } : null);
+var clearGrenadeBlast = () => requestGrenadeBlast(null);
 async function pickGrenadePoint(sourceId, radiusMeters = 0) {
   const source = getCharacterById(sourceId);
   if (!source || !canUseToken(source)) throw new Error("Character is unavailable.");
@@ -11427,19 +11428,22 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
     rolled: check.mode !== "none",
     success: check.success,
     rolls: checkStagesText(check),
+    stages: structuredClone(check.stages),
+    scatterMeters: Math.round(offset.meters * 10) / 10,
     options
   };
 }
 function applyGrenadeBlast(data, item, factor) {
   var _a;
-  const notes = [];
+  const info = { factor, damage: null, effect: null };
   if (item.blastDamage > 0) {
     const part = data.body?.Torso;
-    if (!part) notes.push("no Torso");
+    if (!part) info.damage = { missing: true };
     else {
       const special = data.body[SPECIAL_PART_NAME], specialActive = hasConfiguredSpecial(data) && (Number(special?.max) || 0) > 0 && (Number(special?.current) || 0) > 0;
-      const armor = effectiveArmor((Number(part.armor) || 0) + (specialActive ? Number(special.armor) || 0 : 0), item.blastPenetration);
-      const damage = blastDamage(item, armor, factor), before = getNormalizedPartState(part);
+      const baseArmor = (Number(part.armor) || 0) + (specialActive ? Number(special.armor) || 0 : 0), armor = effectiveArmor(baseArmor, item.blastPenetration);
+      const scaled = Math.floor(item.blastDamage * factor), damage = blastDamage(item, armor, factor), before = getNormalizedPartState(part);
+      const specialBefore = specialActive ? Number(special.current) || 0 : null;
       const resolved = projectDamageWithSpecialProtection({ specialPart: special ?? null, targetPart: part, damage, targetPartName: "Torso" });
       const projected = resolved.projectedTargetState, equipmentCrit = projected.critApplied || 0;
       if (resolved.specialActive && special) {
@@ -11454,19 +11458,75 @@ function applyGrenadeBlast(data, item, factor) {
       part.current = projected.current;
       part.minor = projected.minor;
       part.serious = projected.serious;
-      notes.push(`Torso: ${damage.label.replace(/\.$/, "")}`);
+      info.damage = {
+        baseArmor,
+        armor,
+        penetration: item.blastPenetration,
+        base: item.blastDamage,
+        scaled,
+        diff: damage.damageDiff,
+        label: damage.label,
+        applied: resolved.damageAppliedLabel,
+        before,
+        after: getNormalizedPartState(part),
+        specialBefore,
+        specialAfter: specialActive ? Number(special.current) || 0 : null
+      };
     }
   }
-  const scaled = blastBonuses(item, factor);
-  if (hasBlastEffect({ bonuses: scaled })) {
+  const scaledBonuses = blastBonuses(item, factor);
+  if (hasBlastEffect({ bonuses: scaledBonuses })) {
     (_a = data.odyssey).effects ?? (_a.effects = []);
-    if (data.odyssey.effects.length >= 100) notes.push("too many active effects");
+    if (data.odyssey.effects.length >= 100) info.effect = { skipped: "too many active effects" };
     else {
-      data.odyssey.effects.push({ id: crypto.randomUUID(), name: item.name, bonuses: scaled, ...item.effectDuration ? { duration: item.effectDuration } : {} });
-      notes.push(`effect${item.effectDuration ? " \xB7 " + item.effectDuration : ""}`);
+      data.odyssey.effects.push({ id: crypto.randomUUID(), name: item.name, bonuses: scaledBonuses, ...item.effectDuration ? { duration: item.effectDuration } : {} });
+      info.effect = { bonuses: scaledBonuses, duration: item.effectDuration || "" };
     }
   }
-  return notes.join("; ") || "no effect";
+  return info;
+}
+var bonusLine = (b) => [...Object.entries(b?.attributes || {}), ...Object.entries(b?.skills || {})].map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(", ");
+var woundState = (s) => `HP ${s.current}/${s.max} \xB7 minor ${s.minor} \xB7 serious ${s.serious}`;
+function grenadeTargetSummary(hit, info) {
+  const parts = [];
+  if (info.damage?.missing) parts.push("no Torso");
+  else if (info.damage) parts.push(`Torso ${info.damage.label.replace(/\.$/, "")}`);
+  if (info.effect?.bonuses) parts.push(`effect ${bonusLine(info.effect.bonuses)}${info.effect.duration ? " \xB7 " + info.effect.duration : ""}`);
+  else if (info.effect?.skipped) parts.push(info.effect.skipped);
+  return `${hit.name} (${hit.meters} m \xB7 ${Math.round(info.factor * 100)}%${hit.avoided ? ", avoided" : ""}): ${parts.join("; ") || "no effect"}`;
+}
+function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits }) {
+  const where = { aimed: "on the aimed spot", scatter: "missed, scattered " + prep.scatterMeters + " m from the aim point", thrower: "dropped at the thrower's feet", dud: "dud, no explosion" };
+  const stages = prep.stages.map((stage) => stage.kind === "attribute" ? [`Characteristic ${stage.name}`, `d20 ${stage.result.roll} vs ${stage.result.finalAttribute} \u2192 ${stage.result.result}`] : [stage.kind === "skill" ? `Skill ${stage.name}` : "Throw, skill level 0", `d100 ${stage.result.rollPrimary} + ${stage.result.baseSkill * 10} = ${stage.result.totalPrimary} vs difficulty ${stage.result.totalSecondary} (${stage.result.note}) \u2192 ${stage.result.result}`]);
+  const throwTable = formatTextTable(["Throw", "Value"], [
+    ["Thrower", actorName],
+    ["Grenade", item.name],
+    ["Distance to aim", `${prep.distance} m`],
+    ...stages.length ? stages : [["Check", "none (no use skill): lands on target"]],
+    ["Rolled result", where[prep.proposed] + (prep.crit === "success" ? " \xB7 critical success, cannot be avoided" : prep.crit === "failure" ? " \xB7 critical failure" : "")],
+    ...overridden ? [["GM override", where[key]]] : []
+  ]);
+  const blastRows = [
+    ["Blast radius", `${item.blastRadius} m (100% to ${Math.round(item.blastRadius / 3 * 10) / 10} m, 50% to ${Math.round(item.blastRadius * 2 / 3 * 10) / 10} m, 25% to ${item.blastRadius} m)`],
+    ["Damage / penetration", item.blastDamage > 0 ? `${item.blastDamage} / ${item.blastPenetration}` : "none"]
+  ];
+  const effectBonuses = bonusLine(blastBonuses(item, 1));
+  if (effectBonuses) blastRows.push(["Effect", effectBonuses + (item.effectDuration ? ` \xB7 ${item.effectDuration}` : "")]);
+  const blastTable = formatTextTable(["Blast", "Value"], blastRows);
+  const targetRows = hits.flatMap(({ hit, info }) => {
+    const d = info.damage;
+    return [[
+      hit.name,
+      `${hit.meters} m`,
+      `${Math.round(info.factor * 100)}%${hit.avoided ? " (avoided, halved)" : ""}`,
+      d?.missing ? "no Torso" : d ? `armor ${d.baseArmor} - AP ${d.penetration} = ${d.armor}; damage ${d.base} x ${Math.round(info.factor * 100)}% = ${d.scaled}; margin ${d.diff}` : "no damage",
+      d?.missing ? "-" : d ? `${d.label} Applied: ${d.applied}` : "-",
+      d?.missing ? "-" : d ? `${woundState(d.before)} -> ${woundState(d.after)}${d.specialBefore != null ? `; special HP ${d.specialBefore} -> ${d.specialAfter}` : ""}` : "-",
+      info.effect?.bonuses ? `${bonusLine(info.effect.bonuses)}${info.effect.duration ? " \xB7 " + info.effect.duration : ""}` : info.effect?.skipped || "-"
+    ]];
+  });
+  const targets = hits.length ? formatTextTable(["Target", "Distance", "Share", "Calculation", "Damage", "Torso", "Effect"], targetRows) : "Nobody is in the blast.";
+  return [`${actorName} throws ${item.name}: ${where[key]}.`, "", throwTable, "", blastTable, "", targets].join("\n");
 }
 async function commitGrenadeThrow(prep, { option, avoided = [] } = {}) {
   const gm = playerRole === "GM", key = gm && option ? option : prep.proposed;
@@ -11474,25 +11534,31 @@ async function commitGrenadeThrow(prep, { option, avoided = [] } = {}) {
   if (key !== "dud" && !chosen) throw new Error("Unknown detonation point.");
   const avoidedIds = new Set(gm && !prep.noDodge ? avoided : []);
   const affected = chosen?.affected ?? [], ids = [.../* @__PURE__ */ new Set([prep.sourceId, ...affected.map((a) => a.id)])];
-  let lines = [], itemName = prep.itemName, actorName = "";
+  let hits = [], logItem = null, actorName = "";
   await queueTrackerWrite(prep.sourceId, () => lib_default.scene.items.updateItems(ids, (items) => {
     const source = items.find((t) => t.id === prep.sourceId);
     if (!source || !canUseToken(source)) throw new Error("Character is unavailable.");
     const trackers = new Map(items.map((t) => [t.id, getTrackerData(t)])), sourceData = trackers.get(source.id);
     const item = sourceData.odyssey.inventory.items.find((i) => i.id === prep.itemId);
     if (!item || item.subtype !== "grenade" || item.quantity < 1) throw new Error("Grenade is no longer available.");
-    lines = [];
-    for (const hit of affected) {
-      const token = items.find((t) => t.id === hit.id);
+    hits = [];
+    const stamp = (/* @__PURE__ */ new Date()).toISOString();
+    for (const entry of affected) {
+      const token = items.find((t) => t.id === entry.id);
       if (!token) continue;
-      const factor = (Number(hit.factor) || 1) * (avoidedIds.has(hit.id) ? 0.5 : 1);
-      lines.push(`${hit.name} (${hit.meters} m \xB7 ${Math.round(factor * 100)}%${avoidedIds.has(hit.id) ? ", avoided" : ""}): ${applyGrenadeBlast(trackers.get(hit.id), item, factor)}`);
+      const wasAvoided = avoidedIds.has(entry.id), factor = (Number(entry.factor) || 1) * (wasAvoided ? 0.5 : 1);
+      const hit = { ...entry, avoided: wasAvoided }, data = trackers.get(entry.id), info = applyGrenadeBlast(data, item, factor);
+      hits.push({ hit, info });
+      if (token.id !== source.id) {
+        data.lastRoll = { eventId: 0, actorName: getCharacterName(source), summary: `${item.name}: ${grenadeTargetSummary(hit, info)}`, outcome: "item-use", total: 0, targetPart: "Torso", timestamp: stamp, source: "owlbear-extension" };
+        data.history = [data.lastRoll, ...data.history || []].slice(0, 12);
+      }
     }
     item.quantity -= 1;
-    itemName = item.name;
+    logItem = structuredClone(item);
     actorName = getCharacterName(source);
     const where2 = key === "dud" ? "dud" : key === "scatter" ? "scattered" : key === "thrower" ? "dropped at the thrower" : "on target";
-    sourceData.lastRoll = { eventId: 0, actorName, summary: `${item.name} \xB7 ${where2}${prep.rolls ? " \xB7 " + prep.rolls : ""}`, outcome: "item-use", total: 0, targetPart: "", timestamp: (/* @__PURE__ */ new Date()).toISOString(), source: "owlbear-extension" };
+    sourceData.lastRoll = { eventId: 0, actorName, summary: `${item.name} \xB7 ${where2}${prep.rolls ? " \xB7 " + prep.rolls : ""}${hits.length ? " \u2192 " + hits.map(({ hit, info }) => grenadeTargetSummary(hit, info)).join(" | ") : ""}`, outcome: "item-use", total: 0, targetPart: "", timestamp: stamp, source: "owlbear-extension" };
     sourceData.history = [sourceData.lastRoll, ...sourceData.history || []].slice(0, 12);
     for (const token of items) token.metadata[META_KEY] = sanitizeTrackerData(trackers.get(token.id));
   }));
@@ -11501,9 +11567,9 @@ async function commitGrenadeThrow(prep, { option, avoided = [] } = {}) {
   scheduleRender();
   const where = key === "dud" ? "a dud: nothing explodes" : key === "scatter" ? "the throw goes wide" : key === "thrower" ? "the grenade drops at the thrower's feet" : "on target";
   const crit = prep.crit === "success" ? " \u{1F3AF}" : prep.crit === "failure" ? " \u{1F480}" : "";
-  const summary = `${actorName} throws ${itemName}${crit}: ${where}. ${lines.length ? lines.join(" \xB7 ") : "Nobody is in the blast."}`;
+  const summary = `${actorName} throws ${logItem.name}${crit}: ${where}. ${hits.length ? hits.map(({ hit, info }) => grenadeTargetSummary(hit, info)).join(" \xB7 ") : "Nobody is in the blast."}`;
   try {
-    await pushDebugEntry(`${actorName} throws ${itemName}`, summary, "info");
+    await pushDebugEntry(`${prep.crit === "success" ? "\u{1F3AF}" : prep.crit === "failure" ? "\u{1F480}" : "\u{1F4A5}"} ${actorName} throws ${logItem.name}`, formatGrenadeDebug({ actorName, item: logItem, prep, key, overridden: key !== prep.proposed, hits }), hits.length ? "success" : "info");
   } catch (error) {
     console.warn("[Odyssey] Throw was saved; public log failed", error);
   }

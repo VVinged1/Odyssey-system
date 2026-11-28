@@ -26,6 +26,10 @@ So a frag grenade is "damage", a flashbang is "Endurance/Reaction/Perception pen
 ## Damage
 Automatic hit on the **Torso**. Damage and effect fall off from the centre in three equal rings of the radius: **100%** in the inner third, **50%** in the middle third, **25%** in the outer third (boundaries count as the inner ring); an avoided hit halves it again. The scaled damage (rounded down) is the margin over armor (armor reduced by penetration), using the same thresholds as weapon damage: >0 minor, ≥6 serious, ≥31 critical (1 Crit per started 30). Special protection and worn equipment absorb as for a normal hit. Effect values are scaled the same way, rounding toward zero (a small penalty can vanish at the edge).
 
+## Public log
+Every throw writes one entry to the combat log with: thrower, grenade, distance, each roll (characteristic d20 and the d100 + skill×10 against the difficulty band), the rolled landing and any GM override, the blast radius with its 100/50/25 ring limits, damage/penetration/effect, and a table per target: distance, ring share (and avoided), armor − penetration, damage × share, margin, wound label and applied damage, Torso HP/minor/serious before → after (special HP too), and the effect with its duration note. Each target also gets a short line in its own roll history.
+
 ## Notes
+- The blast circle is one shape that is moved while aiming; all circle changes are serialized so fast pointer moves cannot leave extra circles.
 - The blast circle assumes Owlbear draws circle shapes from their centre; verify once in a real scene.
 - Tests: `scripts/grenade.test.mjs` (rules) and `scripts/grenade.browser.test.mjs` (full flow with the mock SDK).

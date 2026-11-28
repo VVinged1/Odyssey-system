@@ -27,10 +27,10 @@ export function inventoryView(tracker,gm,recipients=[]) {
   const edit=(type,id)=>gm?`<button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc(id)}" aria-label="Edit item">✎</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc(id)}" aria-label="Remove item">×</button>`:'';
   // EMP: which modules are electronic (with their protection) and which are knocked out.
   const empPills=(m,isWeapon=false)=>{
-    const hpMax=Number(m.hp)||0,hpPill=(m.kind==='implant'||isWeapon)&&hpMax?'<span class="cp-pill'+((m.hpDamage||0)>=hpMax?' bad':'')+'" title="Critical hits it can take">HP '+Math.max(0,hpMax-(m.hpDamage||0))+'/'+hpMax+'</span>':'';
+    const hpMax=Number(m.hp)||0,hpPill=(m.kind==='implant'||isWeapon)&&hpMax?'<span class="cp-pill'+((m.hpDamage||0)>=hpMax?' bad':'')+'" title="Critical hits it can take">Durability '+Math.max(0,hpMax-(m.hpDamage||0))+'/'+hpMax+'</span>':'';
     return (m.electronic?'<span class="cp-pill" title="Electronic: affected by EMP">⚡ EMP '+(m.empProtection||0)+'</span>':'')+hpPill+(m.offline?'<span class="cp-pill bad">'+(m.offline==='burned'?'Burned out':'Offline'+(m.offlineNote?' · '+esc(m.offlineNote):''))+'</span>':'');
   };
-  // GM: "Restore system" brings an offline module back; "Repair system" also gives back all its HP (needed for a burned-out one).
+  // GM: "Restore system" brings an offline module back; "Repair system" also repairs all its critical damage (needed for a burned-out one).
   const restoreBtn=(type,id,m)=>{
     if(!gm)return '';
     const armor=['armor','shield'].includes(m.kind),damaged=m.offline==='burned'||(!armor&&(m.hpDamage||0)>0);

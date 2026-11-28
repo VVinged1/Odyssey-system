@@ -6723,7 +6723,7 @@ function inventoryView(tracker, gm, recipients = []) {
   const o = tracker.odyssey, inv = o.inventory;
   const edit = (type, id) => gm ? `<button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Edit item">\u270E</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Remove item">\xD7</button>` : "";
   const empPills = (m, isWeapon = false) => {
-    const hpMax = Number(m.hp) || 0, hpPill = (m.kind === "implant" || isWeapon) && hpMax ? '<span class="cp-pill' + ((m.hpDamage || 0) >= hpMax ? " bad" : "") + '" title="Critical hits it can take">HP ' + Math.max(0, hpMax - (m.hpDamage || 0)) + "/" + hpMax + "</span>" : "";
+    const hpMax = Number(m.hp) || 0, hpPill = (m.kind === "implant" || isWeapon) && hpMax ? '<span class="cp-pill' + ((m.hpDamage || 0) >= hpMax ? " bad" : "") + '" title="Critical hits it can take">Durability ' + Math.max(0, hpMax - (m.hpDamage || 0)) + "/" + hpMax + "</span>" : "";
     return (m.electronic ? '<span class="cp-pill" title="Electronic: affected by EMP">\u26A1 EMP ' + (m.empProtection || 0) + "</span>" : "") + hpPill + (m.offline ? '<span class="cp-pill bad">' + (m.offline === "burned" ? "Burned out" : "Offline" + (m.offlineNote ? " \xB7 " + esc2(m.offlineNote) : "")) + "</span>" : "");
   };
   const restoreBtn = (type, id, m) => {
@@ -7244,7 +7244,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     const on = values.electronic ?? (kind === "implant" || kind === "weapon"), protection = values.empProtection ?? (kind === "weapon" ? 10 : kind === "implant" ? -10 : 0);
     return '<div class="od-emp-row"><label class="od-check"><input name="electronic" type="checkbox" ' + (on ? "checked" : "") + '>Electronic: affected by EMP</label><label class="od-emp-protection" ' + (on ? "" : "hidden") + '>EMP protection<input name="empProtection" type="number" min="-99" max="999" step="1" value="' + esc2(protection) + '"></label></div>';
   };
-  const hpFields = () => field("hp", "HP \xB7 critical hits it can take", values.hp ?? 1, "number") + (existing.id ? field("hpDamage", "HP lost \xB7 GM correction", values.hpDamage ?? 0, "number") : "");
+  const hpFields = () => field("hp", "Critical durability", values.hp ?? 1, "number") + (existing.id ? field("hpDamage", "Critical damage taken", values.hpDamage ?? 0, "number") : "");
   const checkbox = (name, label, checked) => `<label class="od-check"><input name="${name}" type="checkbox" ${checked ? "checked" : ""}>${esc2(label)}</label>`;
   const values = { ...existing, kind: type, acceptsMagazines: existing.acceptsMagazines !== false };
   values.slots ?? (values.slots = [existing.slot || "any"]);
@@ -11807,7 +11807,7 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits, wall
   const targets = hits.length ? formatTextTable(["Target", "Distance", "Share", "Calculation", "Damage", "Torso", "Effect"], targetRows) : "Nobody is in the blast.";
   let empTable = "";
   if (item.empStrength > 0 && hits.length) {
-    const label = (r) => `${r.outcome === "burned" ? "burned out" : r.outcome}${r.critical === "success" ? " (critical resist)" : r.critical === "failure" ? " (critical failure)" : ""}${r.outcome !== "resisted" ? `; lost by ${r.margin}${r.crits ? ` = ${r.crits} crit${r.crits > 1 ? "s" : ""}` : ""}` : ""}${r.hpMax ? `; HP ${r.hpLeft}/${r.hpMax}${r.hpLost ? ` (-${r.hpLost})` : ""}` : ""}${r.before && r.before !== r.after ? ` (was ${r.before})` : r.before && r.outcome === "resisted" ? ` (already ${r.before})` : ""}`;
+    const label = (r) => `${r.outcome === "burned" ? "burned out" : r.outcome}${r.critical === "success" ? " (critical resist)" : r.critical === "failure" ? " (critical failure)" : ""}${r.outcome !== "resisted" ? `; lost by ${r.margin}${r.crits ? ` = ${r.crits} crit${r.crits > 1 ? "s" : ""}` : ""}` : ""}${r.hpMax ? `; durability ${r.hpLeft}/${r.hpMax}${r.hpLost ? ` (-${r.hpLost})` : ""}` : ""}${r.before && r.before !== r.after ? ` (was ${r.before})` : r.before && r.outcome === "resisted" ? ` (already ${r.before})` : ""}`;
     const rows3 = hits.flatMap(({ hit, info }) => (info.emp || []).map((r) => [hit.name, r.name, `${r.protectionRoll} + ${r.protection} + ${r.shield} = ${r.protectionTotal}`, `${r.pulseRoll} + ${Math.round(item.empStrength * info.factor)} = ${r.pulseTotal}`, label(r)]));
     empTable = rows3.length ? "\n\n" + formatTextTable(["Target", "Module", "Protection d100 + module + shielding", "Pulse d100 + strength x share", "Result"], rows3) : "\n\nEMP: no electronic modules in the blast.";
   }

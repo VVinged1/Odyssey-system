@@ -25,7 +25,7 @@ test('Protection roll 95+ always resists; 5 or less always costs at least 2 crit
   r=rollEmpCheck({rand:seq([.045,.545])});assert.deepEqual([r.margin,r.crits],[50,2]);// margin 50 = 1 crit: the minimum of 2 applies
   assert.equal(rollEmpCheck({protection:999,rand:seq([.055,.005])}).outcome,'resisted');assert.equal(rollEmpCheck({rand:seq([.935,.995])}).critical,'');
 });
-test('Module HP: armor and shields use critical durability, everything else its own HP',()=>{
+test('Module durability: armor and shields use criticalMax/criticalDamage, everything else its own durability',()=>{
   assert.deepEqual(moduleHp({kind:'armor',criticalMax:5,criticalDamage:2,hp:1,hpDamage:1}),{max:5,damage:2});
   assert.deepEqual(moduleHp({kind:'shield',criticalMax:3}),{max:3,damage:0});
   assert.deepEqual(moduleHp({kind:'implant',hp:2,hpDamage:1,criticalMax:9}),{max:2,damage:1});// an implant's criticalMax is its body-part HP bonus, not durability
@@ -44,10 +44,10 @@ const character=()=>({empShield:10,
 test('Only worn electronic armor/shields/implants and electronic weapons are modules',()=>{
   assert.deepEqual(electronicModules(character()).map(m=>[m.type,m.name,m.protection]),[['item','Cyber arm',20],['item','Eye',0],['item','Powered suit',5],['weapon-ranged','Smart rifle',30],['weapon-ranged','Pistol',0]]);
 });
-test('applyEmp: every module rolls with the shielding; a loss is offline, 31+ also costs HP, an empty HP pool burns the module out',()=>{
+test('applyEmp: every module rolls with the shielding; a loss is offline, 31+ also costs durability, used-up durability burns the module out',()=>{
   const o=character(),by=id=>o.inventory.items.find(i=>i.id===id);
-  // arm 50+20+10=80 vs 40: resisted | eye 40+0+10=50 vs 50: tie, margin 0 -> offline, no HP | suit 20+5+10=35 vs 100: margin 65 -> 2 crits on its durability |
-  // rifle: critical resist | pistol: protection roll 5 -> 2 crits, HP 1 -> burned out
+  // arm 50+20+10=80 vs 40: resisted | eye 40+0+10=50 vs 50: tie, margin 0 -> offline, no durability lost | suit 20+5+10=35 vs 100: margin 65 -> 2 crits on its durability |
+  // rifle: critical resist | pistol: protection roll 5 -> 2 crits, durability 1 -> burned out
   const rows=applyEmp(o,{strength:0,factor:1,duration:'3 rounds',rand:seq([.495,.395, .395,.495, .195,.995, .945,.995, .045,.005])});
   assert.deepEqual(rows.map(r=>[r.name,r.outcome,r.crits,r.hpLost]),[['Cyber arm','resisted',0,0],['Eye','offline',0,0],['Powered suit','offline',2,2],['Smart rifle','resisted',0,0],['Pistol','burned',2,1]]);
   assert.deepEqual([by('arm').offline,by('eye').offline,by('eye').offlineNote,by('eye').hpDamage],['','offline','3 rounds',0]);
@@ -58,20 +58,20 @@ test('applyEmp: every module rolls with the shielding; a loss is offline, 31+ al
   const again=applyEmp(o,{strength:0,duration:'later',rand:seq([.395,.995, .395,.995, .395,.995, .945,.5, .945,.5])});
   assert.deepEqual(again.map(r=>[r.name,r.outcome,r.crits,r.hpLost]),[['Cyber arm','offline',0,0],['Eye','offline',1,1],['Powered suit','offline',1,1],['Smart rifle','resisted',0,0],['Pistol','resisted',0,0]]);// the roll itself resisted; the pistol stays burned out
   assert.deepEqual([by('arm').offline,by('arm').offlineNote,by('eye').hpDamage,by('eye').offlineNote,by('suit').criticalDamage,o.weapons.ranged[1].offline],['offline','later',1,'3 rounds',3,'burned']);// the eye keeps its first note
-  // A third one knocks the last HP out of the eye: burned out, note cleared.
+  // A third one knocks the last durability out of the eye: burned out, note cleared.
   const third=applyEmp(o,{strength:0,rand:seq([.945,.5, .395,.995, .945,.5, .945,.5, .945,.5])});
   assert.deepEqual([third[1].outcome,third[1].hpLeft,by('eye').offline,by('eye').offlineNote],['burned',0,'burned','']);
   assert.deepEqual(applyEmp({inventory:{items:[]},weapons:{melee:[],ranged:[]}},{strength:50,rand:seq([])}),[]);
 });
-test('A module with no HP can go offline but never burns out; armor burns out when its durability is gone',()=>{
+test('A module with no durability can go offline but never burns out; armor burns out when its durability is gone',()=>{
   const o={inventory:{items:[{id:'a',name:'Old implant',kind:'implant',quantity:1,equippedPart:'Head',electronic:true,hp:0,offline:''},{id:'s',name:'Thin shield',kind:'shield',quantity:1,equippedPart:'L.Arm',electronic:true,criticalMax:1,criticalDamage:0,offline:''}]},weapons:{melee:[],ranged:[]}};
   const rows=applyEmp(o,{strength:100,rand:seq([.045,.995, .045,.995])});// protection 5: at least 2 crits each
   assert.deepEqual(rows.map(r=>[r.name,r.outcome,r.hpLost,r.hpMax]),[['Old implant','offline',0,0],['Thin shield','burned',1,1]]);
   assert.deepEqual([o.inventory.items[0].offline,o.inventory.items[1].offline,o.inventory.items[1].criticalDamage],['offline','burned',1]);
 });
-test('Restore clears the state; repair also gives all HP back (durability for armor); unknown modules are refused',()=>{
+test('Restore clears the state; repair also removes all critical damage (armor included); unknown modules are refused',()=>{
   const o=character();o.inventory.items[0].offline='burned';o.inventory.items[0].offlineNote='x';o.inventory.items[0].hpDamage=1;o.weapons.ranged[1].offline='offline';o.weapons.ranged[1].hpDamage=1;o.inventory.items[3].criticalDamage=4;o.inventory.items[3].offline='burned';
-  restoreModule(o,'item','arm');assert.deepEqual([o.inventory.items[0].offline,o.inventory.items[0].offlineNote,o.inventory.items[0].hpDamage],['','',1]);// plain restore keeps the lost HP
+  restoreModule(o,'item','arm');assert.deepEqual([o.inventory.items[0].offline,o.inventory.items[0].offlineNote,o.inventory.items[0].hpDamage],['','',1]);// plain restore keeps the critical damage
   restoreModule(o,'item','arm',{repair:true});assert.equal(o.inventory.items[0].hpDamage,0);
   restoreModule(o,'weapon-ranged','1',{repair:true});assert.deepEqual([o.weapons.ranged[1].offline,o.weapons.ranged[1].hpDamage],['',0]);// weapon without an id is addressed by its index
   restoreModule(o,'item','suit',{repair:true});assert.deepEqual([o.inventory.items[3].offline,o.inventory.items[3].criticalDamage],['',0]);

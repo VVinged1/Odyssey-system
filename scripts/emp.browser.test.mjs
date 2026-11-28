@@ -38,7 +38,7 @@ try{
  assert.deepEqual(await mod('hero','imp'),['','']);assert.deepEqual(await mod('hero','rifle'),['','']);
  await page.waitForFunction(()=>{const room=window.odysseyTest.state.room,key=Object.keys(room).find(k=>/debug/i.test(k));return (room[key]||[]).some(e=>/throws EMP grenade/.test(e.title));});
  const first=(await log()).find(e=>/throws EMP grenade/.test(e.title)).body;
- for(const part of ['EMP strength','Protection d100 + module + shielding','Pulse d100 + strength x share','Cyber arm','40 + 0 + 0 = 40','50 + 20 = 70','offline; lost by 30','HP 3/3','Rifle','95 + 0 + 0 = 95','resisted (critical resist)'])assert.ok(first.includes(part),'log has: '+part+'\n'+first);
+ for(const part of ['EMP strength','Protection d100 + module + shielding','Pulse d100 + strength x share','Cyber arm','40 + 0 + 0 = 40','50 + 20 = 70','offline; lost by 30','durability 3/3','Rifle','95 + 0 + 0 = 95','resisted (critical resist)'])assert.ok(first.includes(part),'log has: '+part+'\n'+first);
  assert.match(await page.evaluate(()=>window.odysseyTest.data('enemy').history[0].summary),/EMP: Cyber arm offline, Rifle resisted/);
  // Throw 2: the GM drops it at the thrower's feet. Hero (0 m, 100%): implant offline, rifle burned out (roll 5). Enemy (2 m, 50%): rolls resisted.
  await seed([.5,.5, .395,.495, .045,.5, .945,.5, .945,.5]);await throwAt(300,100);await page.locator('dialog [name="option"]').selectOption('thrower');await detonate();await idle();
@@ -46,11 +46,11 @@ try{
  assert.deepEqual(await mod('enemy','imp'),['offline','3 rounds']);// already offline and it resisted: stays offline
  await page.waitForFunction(()=>{const room=window.odysseyTest.state.room,key=Object.keys(room).find(k=>/debug/i.test(k));return (room[key]||[]).filter(e=>/throws EMP grenade/.test(e.title)).length>=2;});
  const second=(await log()).find(e=>/throws EMP grenade/.test(e.title)).body;
- for(const part of ['5 + 0 + 0 = 5','burned out (critical failure); lost by','= 2 crits','HP 0/1 (-1)','offline; lost by 30','(already offline)'])assert.ok(second.includes(part),'second log has: '+part+'\n'+second);
+ for(const part of ['5 + 0 + 0 = 5','burned out (critical failure); lost by','= 2 crits','durability 0/1 (-1)','offline; lost by 30','(already offline)'])assert.ok(second.includes(part),'second log has: '+part+'\n'+second);
  // The hero sheet shows it to everyone; the offline implant no longer gives its Strength bonus.
  await page.evaluate(()=>document.querySelectorAll('details').forEach(d=>d.open=true));
  const cards=await page.locator('article.cp-card').evaluateAll(a=>a.map(x=>x.textContent));
- assert.ok(cards.some(t=>/Cyber arm/.test(t)&&/Offline · 3 rounds/.test(t)&&/⚡ EMP 0/.test(t)),'implant card shows Offline');assert.ok(cards.some(t=>/Rifle/.test(t)&&/Burned out/.test(t)&&/HP 0\/1/.test(t)),'rifle card shows Burned out and HP 0/1');assert.ok(cards.some(t=>/Cyber arm/.test(t)&&/HP 3\/3/.test(t)),'implant shows its HP');
+ assert.ok(cards.some(t=>/Cyber arm/.test(t)&&/Offline · 3 rounds/.test(t)&&/⚡ EMP 0/.test(t)),'implant card shows Offline');assert.ok(cards.some(t=>/Rifle/.test(t)&&/Burned out/.test(t)&&/Durability 0\/1/.test(t)),'rifle card shows Burned out and Durability 0/1');assert.ok(cards.some(t=>/Cyber arm/.test(t)&&/Durability 3\/3/.test(t)),'implant shows its durability');
  assert.ok(!cards.some(t=>/Plain vest/.test(t)&&/⚡/.test(t)),'non-electronic armor has no EMP pill');
  // A burned weapon cannot be used for an attack until the GM repairs it.
  await page.locator('[data-attack-field="weaponName"]').selectOption('ranged:rifle');

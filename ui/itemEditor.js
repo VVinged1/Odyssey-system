@@ -8,8 +8,8 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
   const select=(name,label,options,value)=>`<label>${esc(label)}<select name="${name}">${options.map(([k,l])=>`<option value="${esc(k)}" ${k===value?'selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
   // EMP: a compact row, the protection field only exists while "Electronic" is ticked. Weapons and implants are electronic by default.
   const emp=kind=>{const on=values.electronic??(kind==='implant'||kind==='weapon'),protection=values.empProtection??(kind==='weapon'?10:kind==='implant'?-10:0);return '<div class="od-emp-row"><label class="od-check"><input name="electronic" type="checkbox" '+(on?'checked':'')+'>Electronic: affected by EMP</label><label class="od-emp-protection" '+(on?'':'hidden')+'>EMP protection<input name="empProtection" type="number" min="-99" max="999" step="1" value="'+esc(protection)+'"></label></div>';};
-  // Every item has its own HP (critical hits it can take). Armor and shields use their critical durability instead.
-  const hpFields=()=>field('hp','HP · critical hits it can take',values.hp??1,'number')+(existing.id?field('hpDamage','HP lost · GM correction',values.hpDamage??0,'number'):'');
+  // Every item has its own critical durability (how many critical hits it can take), like armor and shields (their fields are criticalMax / criticalDamage).
+  const hpFields=()=>field('hp','Critical durability',values.hp??1,'number')+(existing.id?field('hpDamage','Critical damage taken',values.hpDamage??0,'number'):'');
   const checkbox=(name,label,checked)=>`<label class="od-check"><input name="${name}" type="checkbox" ${checked?'checked':''}>${esc(label)}</label>`;
   const values={...existing,kind:type,acceptsMagazines:existing.acceptsMagazines!==false};
   values.slots??=[existing.slot||'any'];

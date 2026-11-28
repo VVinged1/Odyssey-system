@@ -3,8 +3,8 @@
 //   protection side  d100 + the module's EMP protection + the character's EMP shielding
 //   pulse side       d100 + pulse strength × ring share (100/50/25%)
 // Losing the check puts the module offline. The margin is turned into critical hits on the module
-// exactly like weapon damage (every 30 over 30: 31–60 = 1, 61–90 = 2 …); a module whose HP
-// (critical hits it can take) is used up is burned out until repaired.
+// exactly like weapon damage (every 30 over 30: 31–60 = 1, 61–90 = 2 …); a module whose critical
+// durability (the critical hits it can take) is used up is burned out until repaired.
 // Protection roll ≥95 always resists; ≤5 always costs at least 2 critical hits (like an attacker's critical hit).
 const d100 = rand => Math.floor(rand() * 100) + 1;
 export const critsFromMargin = margin => margin >= 31 ? Math.ceil(margin / 30) - 1 : 0;
@@ -18,7 +18,7 @@ export function rollEmpCheck({protection = 0, shield = 0, strength = 0, factor =
   return {protectionRoll, pulseRoll, protectionTotal, pulseTotal, margin, crits, outcome: resisted ? 'resisted' : 'offline', critical: protectionRoll >= 95 ? 'success' : protectionRoll <= 5 ? 'failure' : ''};
 }
 
-// A module's HP: armor and shields use their critical durability, everything else its own HP.
+// A module's critical durability: armor and shields use criticalMax/criticalDamage, everything else its own hp/hpDamage fields.
 export const moduleHp = ref => ['armor', 'shield'].includes(ref?.kind)
   ? {max: Number(ref.criticalMax) || 0, damage: Number(ref.criticalDamage) || 0}
   : {max: Number(ref?.hp) || 0, damage: Number(ref?.hpDamage) || 0};
@@ -36,7 +36,7 @@ export function electronicModules(odyssey) {
 
 const severity = state => state === 'burned' ? 2 : state === 'offline' ? 1 : 0;
 // Rolls every module and writes the result onto it. Crits accumulate; a module never gets better by rolling again.
-// A module without HP (max 0) can go offline but cannot be burned out. Callers that use armor must reconcileEquipment afterwards.
+// A module without durability (max 0) can go offline but cannot be burned out. Callers that use armor must reconcileEquipment afterwards.
 export function applyEmp(odyssey, {strength, factor = 1, duration = '', rand = Math.random}) {
   const shield = Number(odyssey.empShield) || 0;
   return electronicModules(odyssey).map(module => {
@@ -55,7 +55,7 @@ export function applyEmp(odyssey, {strength, factor = 1, duration = '', rand = M
     return {name: module.name, type: module.type, protection: module.protection, shield, ...check, outcome, crits: check.crits, hpLost: lost, hpMax, hpLeft: hpMax ? hpMax - moduleHp(module.ref).damage : 0, before, after: module.ref.offline || ''};
   });
 }
-// GM: bring a module back online. With repair it also gets all its HP back (a burned module needs this).
+// GM: bring a module back online. With repair it also loses all its critical damage (a burned module needs this).
 export function restoreModule(odyssey, type, id, {repair = false} = {}) {
   const ref = type === 'item' ? (odyssey.inventory?.items || []).find(i => i.id === id) : (odyssey.weapons?.[type.slice(7)] || []).find((w, index) => (w.id || String(index)) === id);
   if (!ref) throw new Error('Module no longer exists.');

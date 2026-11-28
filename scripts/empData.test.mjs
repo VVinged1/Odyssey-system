@@ -48,10 +48,10 @@ test('Templates keep protection and shielding but reset EMP damage',()=>{
   assert.deepEqual([data.weapons.melee[0].offline,data.weapons.melee[0].offlineNote,data.weapons.melee[0].empProtection,data.weapons.melee[0].electronic,data.weapons.melee[0].hp,data.weapons.melee[0].hpDamage],['','',5,true,3,0]);assert.equal(data.empShield,15);assert.equal(data.empVersion,2);
   assert.deepEqual([t.odyssey.inventory.items[0].offline,t.odyssey.inventory.items[0].hpDamage],['burned',2]);// the live character is untouched
 });
-test('The inventory shows EMP protection, HP and offline state to everyone; only the GM gets Restore/Repair and the shielding input',()=>{
+test('The inventory shows EMP protection, durability and offline state to everyone; only the GM gets Restore/Repair and the shielding input',()=>{
   const t=tracker([{id:'imp',name:'Eye',kind:'implant',quantity:1,equippedPart:'Torso',slots:['any'],empProtection:10,hp:2,offline:'offline',offlineNote:'3 rounds'},{id:'dead',name:'Dead arm',kind:'implant',quantity:1,equippedPart:'',slots:['any'],hp:1,hpDamage:1,offline:'burned'},{id:'hurt',name:'Hurt implant',kind:'implant',quantity:1,equippedPart:'',slots:['any'],hp:3,hpDamage:1}],{empShield:7,weapons:{melee:[{id:'b',name:'Baton',electronic:true,empProtection:5,hp:1,hpDamage:1,offline:'burned'}],ranged:[]}});
   const gm=inventoryView(t,true),player=inventoryView(t,false);
-  for(const html of [gm,player]){assert.match(html,/⚡ EMP 10/);assert.match(html,/Offline · 3 rounds/);assert.match(html,/Burned out/);assert.match(html,/⚡ EMP 5/);assert.match(html,/HP 2\/2/);assert.match(html,/HP 0\/1/);assert.match(html,/HP 2\/3/);}
+  for(const html of [gm,player]){assert.match(html,/⚡ EMP 10/);assert.match(html,/Offline · 3 rounds/);assert.match(html,/Burned out/);assert.match(html,/⚡ EMP 5/);assert.match(html,/Durability 2\/2/);assert.match(html,/Durability 0\/1/);assert.match(html,/Durability 2\/3/);assert.doesNotMatch(html,/>HP \d/);}
   assert.equal((gm.match(/aria-label="Restore system"|>Restore system</g)||[]).length,1);// only the temporary offline one
   assert.equal((gm.match(/>Repair system</g)||[]).length,3);// burned implant, burned weapon, implant that lost HP
   assert.equal((gm.match(/data-repair="1"/g)||[]).length,3);assert.match(gm,/value="7" data-emp-shield/);
@@ -70,7 +70,7 @@ test('Data saved before the EMP defaults is migrated once (empVersion 2): weapon
   // New weapons created without the fields (old pool JSON) get the defaults even on a current sheet.
   const fresh=tracker([],{weapons:{melee:[{name:'Spear'}],ranged:[]}}).odyssey.weapons.melee[0];assert.deepEqual([fresh.electronic,fresh.empProtection,fresh.hp,fresh.hpDamage],[true,10,1,0]);
 });
-test('HP is clamped: damage never exceeds HP, 0 HP is allowed, values are capped',()=>{
+test('Durability is clamped: damage never exceeds it, 0 is allowed, values are capped',()=>{
   const t=tracker([{id:'a',name:'A',kind:'implant',quantity:1,hp:2,hpDamage:9},{id:'b',name:'B',kind:'implant',quantity:1,hp:0,hpDamage:3},{id:'c',name:'C',kind:'implant',quantity:1,hp:5000}],{weapons:{melee:[{name:'W',hp:1,hpDamage:9},{name:'Z',hp:0,hpDamage:2}],ranged:[]}});
   const by=id=>t.odyssey.inventory.items.find(i=>i.id===id);
   assert.deepEqual([by('a').hp,by('a').hpDamage,by('b').hp,by('b').hpDamage,by('c').hp],[2,2,0,0,999]);

@@ -10694,7 +10694,25 @@ function renderTokenHud(token, data) {
     ammunition: renderAttackAmmunition(token, draft2, false, "")
   });
 }
+function scrollParents() {
+  const list = [];
+  for (let node = ui.selectedTokenPanel; node; node = node.parentElement) if (node.scrollTop > 0) list.push([node, node.scrollTop]);
+  const root = document.scrollingElement;
+  if (root && root.scrollTop > 0 && !list.some(([node]) => node === root)) list.push([root, root.scrollTop]);
+  return list;
+}
 function renderSelectedToken() {
+  const saved = scrollParents();
+  try {
+    renderSelectedTokenNow();
+  } finally {
+    for (const [node, top] of saved) if (node.scrollTop !== top) node.scrollTop = top;
+    if (saved.length) window.requestAnimationFrame(() => {
+      for (const [node, top] of saved) if (Math.abs(node.scrollTop - top) > 1) node.scrollTop = top;
+    });
+  }
+}
+function renderSelectedTokenNow() {
   const panelState = captureSelectedPanelState();
   activeTokenId = resolveActiveTokenId();
   const token = getCharacterById(activeTokenId);

@@ -55,6 +55,12 @@ try{
  await waitSpent(0);
  // Selected token shows a ring and label.
  await page.waitForFunction(()=>window.odysseyTest.state.local.some(i=>i.metadata&&i.metadata['com.codex.body-hp/move-overlay']));
+ // Editing a body part rebuilds the sheet; the scroll position stays.
+ await page.setViewportSize({width:900,height:500});await page.evaluate(()=>document.querySelectorAll('details').forEach(d=>d.open=true));
+ const partInput=page.locator('input[data-action="set-field"][data-field="max"]').first();await partInput.scrollIntoViewIfNeeded();
+ const before=await page.evaluate(()=>document.scrollingElement.scrollTop);assert.ok(before>100,'page must be scrolled for this check');
+ await partInput.fill('9');await partInput.dispatchEvent('change');await page.waitForTimeout(800);
+ assert.equal(await page.evaluate(()=>document.scrollingElement.scrollTop),before,'scroll position kept after a body part edit');
  assert.deepEqual(errors,[]);
  console.log('movement browser tests passed');
 }finally{await browser.close();server.close();}

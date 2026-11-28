@@ -6993,7 +6993,7 @@ function inventoryView(tracker, gm, recipients = []) {
   const ammo = o.ammunition.map((a) => `<article class="cp-card cp-row">${a.quantity ? grip("ammo", a.id) : ""}<b>${esc2(a.name)}</b><span class="cp-pill">Ammo \xD7${a.quantity}</span><span class="cp-muted">DMG ${a.damage} \xB7 AP ${a.penetration}</span>${descriptionButton(a.name, a.description)}${edit("ammo", a.id)}</article>`).join("");
   const mags = inv.magazines.map((m) => {
     const w = o.weapons.ranged.find((w2) => w2.magazineId === m.id), a = o.ammunition.find((a2) => a2.id === m.loadedAmmoId);
-    return `<article class="cp-card"><div class="cp-row">${w ? "" : grip("magazine", m.id)}<b>${esc2(m.name)}</b><span class="cp-pill">Magazine ${m.loaded}/${m.capacity}</span><span class="cp-muted">${esc2(a?.name || "Empty")}${w ? " \xB7 " + esc2(w.name) : ""}</span>${gm ? `<button type="button" class="secondary" data-od-action="set-mag-rounds" data-id="${esc2(m.id)}">GM \xB7 Set rounds\u2026</button>` : ""}${descriptionButton(m.name, m.description)}${edit("magazine", m.id)}</div>${gm && !w ? `<div class="cp-row"><select aria-label="Magazine ammunition" data-mag-ammo="${esc2(m.id)}">${o.ammunition.map((a2) => `<option value="${esc2(a2.id)}">${esc2(a2.name)} (${a2.quantity})</option>`).join("")}</select><button type="button" data-od-action="fill-mag" data-id="${esc2(m.id)}">Fill</button><button type="button" data-od-action="empty-mag" data-id="${esc2(m.id)}">Empty to reserve</button></div>` : ""}</article>`;
+    return `<article class="cp-card"><div class="cp-row">${w ? "" : grip("magazine", m.id)}<b>${esc2(m.name)}</b><span class="cp-pill">Magazine ${m.loaded}/${m.capacity}</span><span class="cp-muted">${esc2(a?.name || "Empty")}${w ? " \xB7 " + esc2(w.name) : ""}</span><button type="button" data-od-action="quick-reload-mag" data-id="${esc2(m.id)}" title="Reload: fill from the ammo reserve">Reload</button>${gm ? `<button type="button" class="secondary" data-od-action="set-mag-rounds" data-id="${esc2(m.id)}">GM \xB7 Set rounds\u2026</button>` : ""}${descriptionButton(m.name, m.description)}${edit("magazine", m.id)}</div>${gm && !w ? `<div class="cp-row"><select aria-label="Magazine ammunition" data-mag-ammo="${esc2(m.id)}">${o.ammunition.map((a2) => `<option value="${esc2(a2.id)}">${esc2(a2.name)} (${a2.quantity})</option>`).join("")}</select><button type="button" data-od-action="fill-mag" data-id="${esc2(m.id)}">Fill</button><button type="button" data-od-action="empty-mag" data-id="${esc2(m.id)}">Empty to reserve</button></div>` : ""}</article>`;
   }).join("");
   const weapons = ["melee", "ranged"].flatMap((kind) => o.weapons[kind].map((w, index) => {
     let controls = "";
@@ -7003,7 +7003,7 @@ function inventoryView(tracker, gm, recipients = []) {
         controls = '<div class="cp-row"><label>Magazine<select data-weapon-mag="' + index + '"><option value="">Detached</option>' + compatible.map((m) => '<option value="' + esc2(m.id) + '" ' + (m.id === w.magazineId ? "selected" : "") + ">" + esc2(m.name) + " \xB7 " + m.loaded + "/" + m.capacity + "</option>").join("") + '</select></label><button type="button" data-od-action="mount-mag" data-index="' + index + '">Apply magazine</button></div>';
       } else controls = '<div class="cp-row"><label>Ammo<select data-reload-kind="' + index + '">' + o.ammunition.filter((a) => w.ammoIds.includes(a.id)).map((a) => '<option value="' + esc2(a.id) + '" ' + (a.id === w.loadedAmmoId ? "selected" : "") + ">" + esc2(a.name) + " (" + a.quantity + ")</option>").join("") + '</select></label><button type="button" data-od-action="reload-weapon" data-index="' + index + '">Reload built-in magazine</button></div>';
     }
-    return '<article class="cp-card"><div class="cp-row">' + grip("weapon-" + kind, w.id || String(index)) + "<b>" + esc2(w.name) + '</b><span class="cp-pill">' + esc2(kind === "ranged" ? weaponCategoryLabel(w.weaponCategory) : kind) + '</span><span class="cp-muted">ACC ' + w.accuracy + (kind === "melee" ? " \xB7 DMG " + w.damage : " \xB7 " + (w.acceptsMagazines === false ? "Built-in " : "Magazine ") + w.loaded + "/" + w.capacity) + "</span>" + (Object.keys(w.rangeReduction || {}).length ? '<span class="cp-muted">' + esc2(bonusText({ rangeReduction: w.rangeReduction })) + "</span>" : "") + empPills(w, true) + descriptionButton(w.name, w.description) + restoreBtn("weapon-" + kind, w.id || String(index), w) + edit("weapon-" + kind, w.id || String(index)) + "</div>" + controls + "</article>";
+    return '<article class="cp-card"><div class="cp-row">' + grip("weapon-" + kind, w.id || String(index)) + "<b>" + esc2(w.name) + '</b><span class="cp-pill">' + esc2(kind === "ranged" ? weaponCategoryLabel(w.weaponCategory) : kind) + '</span><span class="cp-muted">ACC ' + w.accuracy + (kind === "melee" ? " \xB7 DMG " + w.damage : " \xB7 " + (w.acceptsMagazines === false ? "Built-in " : "Magazine ") + w.loaded + "/" + w.capacity) + "</span>" + (Object.keys(w.rangeReduction || {}).length ? '<span class="cp-muted">' + esc2(bonusText({ rangeReduction: w.rangeReduction })) + "</span>" : "") + empPills(w, true) + descriptionButton(w.name, w.description) + (kind === "ranged" ? '<button type="button" data-od-action="quick-reload" data-index="' + index + '" title="Reload: swap in a fuller magazine or top up from the ammo reserve">Reload</button>' : "") + restoreBtn("weapon-" + kind, w.id || String(index), w) + edit("weapon-" + kind, w.id || String(index)) + "</div>" + controls + "</article>";
   }));
   const group = (label, html) => html ? `<div class="cp-section-title">${label}</div><div class="cp-list">${html}</div>` : "";
   return `<div class="cp-screen">${gm ? `<div class="cp-row"><label class="cp-muted od-emp-shield" title="Added to every electronic module's EMP check on this character">EMP shielding <input type="number" min="-99" max="999" step="1" value="` + (o.empShield || 0) + '" data-emp-shield aria-label="EMP shielding"></label></div><div class="cp-row"><button type="button" data-od-action="add-item">+ Item</button><button type="button" data-od-action="open-item-pool">Campaign item pool</button></div>' : ""}${group("Implant abilities", abilities)}${group("Equipped", equippedItems)}${group("Items", items)}${group("Weapons", weapons.join(""))}${group("Ammunition", ammo)}${group("Magazines", mags)}${!equippedItems && !items && !ammo && !mags && !weapons.length ? '<p class="cp-muted">Inventory is empty.</p>' : ""}</div>`;
@@ -7833,6 +7833,66 @@ function skillEditor(o, key) {
   });
 }
 
+// quickReload.js
+var stocked = (o, ids) => o.ammunition.filter((a) => a.quantity > 0 && (!ids || ids.includes(a.id)));
+function syncMounted(o, weapon) {
+  const mag = o.inventory.magazines.find((m) => m.id === weapon.magazineId);
+  if (mag) Object.assign(mag, { loaded: weapon.loaded, loadedAmmoId: weapon.loadedAmmoId, capacity: weapon.capacity });
+}
+var roundsText = (w) => `${w.loaded}/${w.capacity}`;
+function quickReloadWeapon(o, index, { refillOnly = false } = {}) {
+  const weapon = o.weapons.ranged[index];
+  if (!weapon) throw new Error("Weapon no longer exists.");
+  if (weapon.acceptsMagazines === false) {
+    const ammo2 = weapon.loaded > 0 && o.ammunition.find((a) => a.id === weapon.loadedAmmoId && a.quantity > 0) || stocked(o, weapon.ammoIds)[0];
+    if (weapon.loaded >= weapon.capacity && weapon.capacity > 0) throw new Error(`${weapon.name} is already full.`);
+    if (!ammo2) throw new Error("No compatible ammunition in the reserve.");
+    const before2 = weapon.loaded;
+    reloadMagazine(o, index, ammo2.id);
+    return `${weapon.name} reloaded: ${before2} \u2192 ${roundsText(weapon)} (${ammo2.name}).`;
+  }
+  let swapped = "";
+  if (!refillOnly) {
+    const spare = o.inventory.magazines.filter((m) => m.id !== weapon.magazineId && !magazineWeapon(o, m.id) && m.loaded > 0 && magazineCompatible(o, weapon, m)).sort((a, b) => b.loaded - a.loaded)[0];
+    if (spare && (!weapon.magazineId || spare.loaded > weapon.loaded)) {
+      swapMagazine(o, index, spare.id);
+      swapped = `Swapped in ${spare.name} (${spare.loaded}/${spare.capacity}). `;
+    }
+  }
+  if (!weapon.magazineId) throw new Error("No loaded magazine to mount. Fill a magazine first.");
+  if (weapon.loaded >= weapon.capacity) {
+    if (swapped) return `${weapon.name}: ${swapped.trim()}`;
+    throw new Error(`${weapon.name} is already full.`);
+  }
+  const ammo = weapon.loaded > 0 && o.ammunition.find((a) => a.id === weapon.loadedAmmoId && a.quantity > 0) || stocked(o, weapon.ammoIds.length ? weapon.ammoIds : null)[0];
+  if (!ammo) {
+    if (swapped) return `${weapon.name}: ${swapped.trim()}`;
+    throw new Error("No compatible ammunition in the reserve.");
+  }
+  if (weapon.loaded > 0 && weapon.loadedAmmoId && weapon.loadedAmmoId !== ammo.id) throw new Error("Empty the magazine before changing ammunition.");
+  const before = weapon.loaded, count2 = Math.min(weapon.capacity - weapon.loaded, ammo.quantity);
+  weapon.loadedAmmoId = ammo.id;
+  weapon.loaded += count2;
+  ammo.quantity -= count2;
+  if (Array.isArray(weapon.acceptedMagazineIds)) weapon.ammoIds = [ammo.id];
+  syncMounted(o, weapon);
+  return `${weapon.name} reloaded: ${swapped}${before} \u2192 ${roundsText(weapon)} (${ammo.name}).`;
+}
+function quickReloadMagazine(o, id) {
+  const mag = o.inventory.magazines.find((m) => m.id === id);
+  if (!mag) throw new Error("Magazine no longer exists.");
+  const mounted = o.weapons.ranged.findIndex((w) => w.magazineId === id);
+  if (mounted >= 0) return quickReloadWeapon(o, mounted, { refillOnly: true });
+  if (mag.loaded >= mag.capacity) throw new Error(`${mag.name} is already full.`);
+  const ammo = mag.loaded > 0 && o.ammunition.find((a) => a.id === mag.loadedAmmoId && a.quantity > 0) || (mag.loaded > 0 ? null : stocked(o)[0]);
+  if (!ammo) throw new Error("No matching ammunition in the reserve.");
+  const before = mag.loaded, count2 = Math.min(mag.capacity - mag.loaded, ammo.quantity);
+  mag.loadedAmmoId = ammo.id;
+  mag.loaded += count2;
+  ammo.quantity -= count2;
+  return `${mag.name} filled: ${before} \u2192 ${mag.loaded}/${mag.capacity} (${ammo.name}).`;
+}
+
 // profiles.js
 var LIBRARY_FORMAT = "odyssey-template-library";
 var TEMPLATE_FORMAT = "odyssey-character-template";
@@ -8512,6 +8572,13 @@ function installCharacterTools(host) {
         restoreModule(t.odyssey, node.dataset.entryType, id, { repair: node.dataset.repair === "1" });
         reconcileEquipment(t);
       }, true);
+    } else if (action === "quick-reload" || action === "quick-reload-mag") {
+      let text2 = "";
+      await mutate(tokenId, (t) => {
+        text2 = action === "quick-reload" ? quickReloadWeapon(t.odyssey, Number(node.dataset.index)) : quickReloadMagazine(t.odyssey, id);
+      });
+      status(text2, "success");
+      return;
     } else if (action === "reload-weapon") {
       const index = Number(node.dataset.index), ammoId = readSelect(panel, "data-reload-kind", index);
       await mutate(tokenId, (t) => reloadMagazine(t.odyssey, index, ammoId), true);
@@ -10706,10 +10773,17 @@ function renderSelectedToken() {
   try {
     renderSelectedTokenNow();
   } finally {
-    for (const [node, top] of saved) if (node.scrollTop !== top) node.scrollTop = top;
-    if (saved.length) window.requestAnimationFrame(() => {
-      for (const [node, top] of saved) if (Math.abs(node.scrollTop - top) > 1) node.scrollTop = top;
-    });
+    const restore = () => {
+      for (const [node, top] of saved) if (node.scrollTop !== top) node.scrollTop = top;
+    };
+    restore();
+    if (saved.length) {
+      queueMicrotask(() => {
+        restore();
+        queueMicrotask(restore);
+      });
+      window.requestAnimationFrame(restore);
+    }
   }
 }
 function renderSelectedTokenNow() {

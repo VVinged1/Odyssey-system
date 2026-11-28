@@ -3377,8 +3377,13 @@ function scrollParents() {
 function renderSelectedToken() {
   const saved = scrollParents();
   try { renderSelectedTokenNow(); } finally {
-    for (const [node, top] of saved) if (node.scrollTop !== top) node.scrollTop = top;
-    if (saved.length) window.requestAnimationFrame(() => { for (const [node, top] of saved) if (Math.abs(node.scrollTop - top) > 1) node.scrollTop = top; });
+    const restore = () => { for (const [node, top] of saved) if (node.scrollTop !== top) node.scrollTop = top; };
+    restore();
+    if (saved.length) {
+      // Observers that tidy the new buttons (icons, tooltips) run as microtasks and can shift the page: put it back before painting.
+      queueMicrotask(() => { restore(); queueMicrotask(restore); });
+      window.requestAnimationFrame(restore);
+    }
   }
 }
 function renderSelectedTokenNow() {

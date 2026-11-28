@@ -1317,3 +1317,5 @@ body.od-giving,body.od-giving *{cursor:grabbing!important;user-select:none;-webk
 .od-zones-dialog{width:min(480px,calc(100vw - 32px))}.od-zone-row{display:flex;align-items:center;gap:10px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2)}.od-zone-row>span:nth-child(2){flex:1;min-width:0}.od-zone-swatch{width:14px;height:14px;border-radius:50%;flex:none}
 
 .od-move-chip{display:inline-flex;align-items:center;gap:8px}.od-move-bar{display:inline-block;width:56px;height:6px;border-radius:3px;background:rgba(255,255,255,.14);overflow:hidden}.od-move-bar span{display:block;height:100%;background:#4ade80}.od-move-chip.over .od-move-bar span{background:#ef4444}.od-move-chip.over .chip-value{color:#fca5a5}.od-move-spent input{width:64px}.od-move-tools{margin:6px 0}
+
+html,body,#app,#selectedTokenPanel{overflow-anchor:none}

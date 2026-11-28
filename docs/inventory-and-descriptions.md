@@ -5,3 +5,10 @@
 - Descriptions: compact info buttons on inventory/pool items, skills and perks open a text-only dialog, accessible to players. Item descriptions are edited in their usual item form. Skill/perk descriptions are edited with the skill pencil, retained in templates/JSON, and do not trigger rolls.
 - Resources and implants: range relief controls are removed; previously stored relief is ignored and removed on inventory normalization. Attribute/skill bonuses and weapon/perk range relief remain available.
 - Unknown skill bonuses: an active item can display an absent skill at level 0 without adding the numeric bonus. It does not create a permanent learned skill. When the character has a learned skill (including level 0), the bonus applies. Matching supports internal skill keys and visible labels. Removing the item removes its temporary skill entry.
+
+## One-click reload
+Ranged weapons and magazines have a **Reload** button for the character's owner and the GM (no GM menu needed).
+- Weapon with magazines: if a spare compatible magazine holds more rounds than the mounted one, it is swapped in (the old one goes back to the inventory with its rounds); then the mounted magazine is topped up from the ammo reserve.
+- Weapon with a built-in magazine: topped up from the reserve.
+- Magazine card: a detached magazine is filled from the reserve; a mounted one refills its weapon without swapping.
+- It keeps the loaded ammo type (never mixes); an empty magazine takes the first compatible ammo in stock. Errors: already full, no ammo, no loaded magazine.

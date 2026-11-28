@@ -9,6 +9,7 @@ import {orderRecipients} from '../transfer.js';
 import {restoreModule} from '../emp.js';
 import {findInventoryEntry,saveInventoryEntry,deleteInventoryEntry} from '../inventory.js';
 import {reloadMagazine} from '../ammunition.js';
+import {quickReloadWeapon,quickReloadMagazine} from '../quickReload.js';
 import { buildText, buildSceneUpload } from '@owlbear-rodeo/sdk';
 import { newId, swapMagazine, fillMagazine, emptyMagazine, setMagazineRounds, equipItem, unequipItem, consumeItem } from '../inventory.js';
 import { makeTemplate, instantiateTemplate, readLibrary, writeLibrary, emptyLibrary, mergeLibraries, normalizeLibrary, libraryFromScenes, LIBRARY_ITEM_KEY, LIBRARY_STORAGE_KEY } from '../profiles.js';
@@ -256,6 +257,8 @@ export function installCharacterTools(host) {
       const result=await host.commitThrow(prep,decision);status(result.summary,'success');return;
     } else if(action==='emp-restore') {
       await mutate(tokenId,t=>{restoreModule(t.odyssey,node.dataset.entryType,id,{repair:node.dataset.repair==='1'});reconcileEquipment(t);},true);
+    } else if(action==='quick-reload'||action==='quick-reload-mag') {
+      let text='';await mutate(tokenId,t=>{text=action==='quick-reload'?quickReloadWeapon(t.odyssey,Number(node.dataset.index)):quickReloadMagazine(t.odyssey,id);});status(text,'success');return;
     } else if(action==='reload-weapon') {
       const index=Number(node.dataset.index),ammoId=readSelect(panel,'data-reload-kind',index);await mutate(tokenId,t=>reloadMagazine(t.odyssey,index,ammoId),true);
     } else if(action==='delete-item') {

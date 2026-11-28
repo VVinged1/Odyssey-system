@@ -1293,3 +1293,8 @@ body.od-giving,body.od-giving *{cursor:grabbing!important;user-select:none;-webk
 .od-drag-ghost{position:fixed;left:0;top:0;z-index:10000;pointer-events:none;max-width:60vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 10px;border:1px solid #3ea6ff;border-radius:999px;background:var(--panel-2);color:var(--text);font-size:12px;box-shadow:0 4px 14px rgba(0,0,0,.45)}
 .od-grenade-dialog .od-avoid{display:flex;flex-direction:row;align-items:center;gap:10px;padding:6px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel-2)}
 .od-grenade-dialog .od-avoid input{width:18px;height:18px;flex:none}.od-grenade-dialog .od-avoid input:disabled{opacity:.4}
+/* Usable items: the whole card is the control, like skill cards */
+.cp-screen .od-item-usable{cursor:pointer;transition:border-color .12s,background .12s}
+.cp-screen .od-item-usable:hover{border-color:var(--accent);background:rgba(62,166,255,.1)}
+.cp-screen .od-item-usable:focus-visible{outline:2px solid #3ea6ff;outline-offset:2px}
+.cp-screen .od-item-usable.is-empty{opacity:.55;cursor:default}.cp-screen .od-item-usable.is-empty:hover{border-color:var(--line);background:var(--panel-soft)}

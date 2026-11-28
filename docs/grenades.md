@@ -1,6 +1,6 @@
 # Grenades
 
-A consumable with use type **Grenade** (Items → Usable). Click **Throw…** on the item, then click a spot on the map.
+A consumable with use type **Grenade** (Items → Usable). Click the grenade's card in the inventory (usable items work like skill cards: the whole card is the control; Enter/Space also work), then click a spot on the map. The blast circle follows the cursor while you choose. Clicking the “i” or the drag handle inside the card does not throw.
 
 ## Item fields (GM, item editor)
 - **Blast radius (m)**. There is no throw range limit: distance only changes the difficulty.

@@ -6567,8 +6567,10 @@ function inventoryView(tracker, gm, recipients = []) {
         const options = Object.entries(tracker.body).filter(([key, p]) => (gm || !p.hidden) && equipmentFits(i, key, p) && (i.kind === "implant" || !inv.items.some((other) => ["armor", "shield"].includes(other.kind) && other.equippedPart === key)));
         controls = '<label>Slot <select data-equip-part="' + esc2(i.id) + '">' + options.map(([key, p]) => '<option value="' + esc2(key) + '">' + esc2(p.label || key) + "</option>").join("") + '</select></label><button type="button" data-od-action="equip" data-id="' + esc2(i.id) + '" ' + (!i.quantity || !options.length ? "disabled" : "") + ">Equip</button>";
       }
-    } else if (usable) controls = '<button type="button" data-od-action="' + (subtype === "grenade" ? "throw-grenade" : "use-item") + '" data-id="' + esc2(i.id) + '" ' + (!i.quantity ? "disabled" : "") + ">" + (subtype === "grenade" ? "Throw\u2026" : "Use\u2026") + "</button>";
-    return '<article class="cp-card"><div class="cp-row">' + (i.equippedPart || !i.quantity ? "" : grip("item", i.id)) + "<b>" + esc2(i.name) + '</b><span class="cp-pill">' + esc2(usable ? subtype : i.kind) + '</span><span class="cp-pill">\xD7' + i.quantity + "</span>" + (i.armor ? '<span class="cp-pill">Armor ' + i.armor + "</span>" : "") + (i.kind === "implant" && i.criticalMax ? '<span class="cp-pill">Body HP +' + i.criticalMax + "</span>" : i.criticalMax ? '<span class="cp-pill ' + (broken ? "bad" : "") + '">Durability ' + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + "</span>" : "") + (usable && subtype === "grenade" && i.blastRadius ? '<span class="cp-pill">Blast ' + i.blastRadius + " m" + (i.blastDamage ? " \xB7 DMG " + i.blastDamage : "") + (i.effectDuration ? " \xB7 " + esc2(i.effectDuration) : "") + "</span>" : "") + (usable && i.useSkill ? '<span class="cp-pill">Use: ' + esc2(i.useSkill) + "</span>" : "") + descriptionButton(i.name, i.description) + edit("item", i.id) + "</div>" + (bonusText(i.bonuses) ? '<p class="cp-muted">' + esc2(bonusText(i.bonuses)) + "</p>" : "") + '<div class="cp-row">' + controls + "</div></article>";
+    }
+    const action = usable && !equipment ? subtype === "grenade" ? "throw-grenade" : "use-item" : "", verb = subtype === "grenade" ? "throw" : "use";
+    const cardAttrs = action ? ' role="button" tabindex="0" aria-label="' + (verb === "throw" ? "Throw " : "Use ") + esc2(i.name) + '"' + (i.quantity ? ' data-od-action="' + action + '" data-id="' + esc2(i.id) + '" title="Click to ' + verb + '"' : ' aria-disabled="true" title="None left"') : "";
+    return '<article class="cp-card' + (action ? " od-item-usable" + (i.quantity ? "" : " is-empty") : "") + '"' + cardAttrs + '><div class="cp-row">' + (i.equippedPart || !i.quantity ? "" : grip("item", i.id)) + "<b>" + esc2(i.name) + '</b><span class="cp-pill">' + esc2(usable ? subtype : i.kind) + '</span><span class="cp-pill">\xD7' + i.quantity + "</span>" + (i.armor ? '<span class="cp-pill">Armor ' + i.armor + "</span>" : "") + (i.kind === "implant" && i.criticalMax ? '<span class="cp-pill">Body HP +' + i.criticalMax + "</span>" : i.criticalMax ? '<span class="cp-pill ' + (broken ? "bad" : "") + '">Durability ' + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + "</span>" : "") + (usable && subtype === "grenade" && i.blastRadius ? '<span class="cp-pill">Blast ' + i.blastRadius + " m" + (i.blastDamage ? " \xB7 DMG " + i.blastDamage : "") + (i.effectDuration ? " \xB7 " + esc2(i.effectDuration) : "") + "</span>" : "") + (usable && i.useSkill ? '<span class="cp-pill">Use: ' + esc2(i.useSkill) + "</span>" : "") + descriptionButton(i.name, i.description) + edit("item", i.id) + "</div>" + (bonusText(i.bonuses) ? '<p class="cp-muted">' + esc2(bonusText(i.bonuses)) + "</p>" : "") + '<div class="cp-row">' + controls + "</div></article>";
   };
   const abilities = activeImplantAbilities(o).map(({ item, ability, key }) => '<article class="cp-card cp-row"><b>' + esc2(ability.name) + '</b><span class="cp-muted">' + esc2(item.name) + "</span>" + descriptionButton(ability.name, ability.description) + (ability.kind === "attack" ? '<span class="cp-pill">DMG ' + ability.damage + " \xB7 " + esc2(ability.skill) + '</span><button type="button" data-od-action="implant-attack" data-key="' + esc2(key) + '">Prepare attack</button>' : '<button type="button" data-od-action="activate-implant" data-id="' + esc2(item.id) + '" data-ability-id="' + esc2(ability.id) + '" ' + ((o.effects || []).some((e) => e.id === "implant-effect:" + item.id + ":" + ability.id) ? "disabled" : "") + ">Activate bonuses</button>") + "</article>").join("");
   const equippedItems = inv.items.filter((i) => i.equippedPart).map(renderItem).join("");
@@ -7706,6 +7708,14 @@ function installCharacterTools(host) {
     const up = (e) => {
       const target = moved ? chipAt(e.clientX, e.clientY)?.dataset.giveTarget : "";
       cleanup();
+      if (moved) {
+        const block = (ev) => {
+          ev.stopPropagation();
+          ev.preventDefault();
+        };
+        window.addEventListener("click", block, { capture: true, once: true });
+        setTimeout(() => window.removeEventListener("click", block, true), 60);
+      }
       if (!target) return;
       busy = true;
       giveFlow(tokenId, type, id, target).catch((error) => status(error.message, "error")).finally(() => {
@@ -7935,8 +7945,9 @@ function installCharacterTools(host) {
         if (!choice) return;
         attribute = choice.attribute;
       }
-      const point = await host.pickPoint(tokenId);
+      const point = await host.pickPoint(tokenId, item.blastRadius);
       if (!point) {
+        await host.clearBlast();
         status("Throw cancelled; no grenade spent.", "info");
         return;
       }
@@ -8078,16 +8089,30 @@ function installCharacterTools(host) {
   }
   document.addEventListener("click", (event) => {
     const node = event.target.closest?.("[data-od-action]");
-    if (!node || node.disabled || busy) return;
+    if (node?.matches(".od-item-usable")) {
+      const inner = event.target.closest("button,select,input,label,summary,a,.od-grip,[data-description-title]");
+      if (inner && inner !== node) return;
+    }
+    if (!node || node.disabled || node.getAttribute("aria-disabled") === "true" || busy) return;
     busy = true;
     document.querySelectorAll("[data-od-action]").forEach((e) => {
       if (e instanceof HTMLButtonElement) e.disabled = true;
+      else if (e.matches(".od-item-usable")) e.setAttribute("aria-disabled", "true");
     });
     handle(node.dataset.odAction, node).catch((e) => status(e.message, "error")).finally(() => {
       busy = false;
       render2();
-      if (node.isConnected) node.disabled = false;
+      if (node.isConnected) {
+        node.disabled = false;
+        if (node.matches(".od-item-usable") && !node.classList.contains("is-empty")) node.removeAttribute("aria-disabled");
+      }
     });
+  });
+  document.addEventListener("keydown", (event) => {
+    if ((event.key === "Enter" || event.key === " ") && event.target.matches?.(".od-item-usable[data-od-action]")) {
+      event.preventDefault();
+      event.target.click();
+    }
   });
   const reload = () => {
     try {
@@ -8102,7 +8127,7 @@ function installCharacterTools(host) {
   window.addEventListener("storage", (event) => {
     if (event.key === LIBRARY_STORAGE_KEY) reload();
   });
-  const disabledWhileBusy = (html) => busy ? html.replaceAll("<button ", "<button disabled ").replaceAll("<select ", "<select disabled ").replaceAll("<input ", "<input disabled ") : html;
+  const disabledWhileBusy = (html) => busy ? html.replaceAll("<button ", "<button disabled ").replaceAll("<select ", "<select disabled ").replaceAll("<input ", "<input disabled ").replaceAll('<article class="cp-card od-item-usable"', '<article aria-disabled="true" class="cp-card od-item-usable"') : html;
   return { renderVehicle: (token) => {
     const vehicle = host.tracker(token).odyssey.vehicle;
     if (!vehicle?.enabled && getRole() !== "GM") return "";
@@ -8237,7 +8262,8 @@ var targetPickState = {
   previousModeId: void 0,
   toolReady: false,
   restoring: false,
-  pointResolve: null
+  pointResolve: null,
+  blastRadius: 0
 };
 function rebuildSceneCaches() {
   characterListCache = sortCharacters(sceneItems.filter(isCharacterToken));
@@ -9490,6 +9516,8 @@ async function restorePreviousTool() {
 async function stopTargetPick(statusMessage = "", statusKind = "info") {
   const pendingPoint = targetPickState.pointResolve;
   targetPickState.pointResolve = null;
+  if (pendingPoint) void clearGrenadeBlast();
+  targetPickState.blastRadius = 0;
   const wasActive = targetPickState.active;
   targetPickState.active = false;
   targetPickState.attackerTokenId = null;
@@ -9524,6 +9552,7 @@ async function ensureTargetPickerTool() {
       const hovered = event.target && isCharacterToken(event.target) && event.target.visible !== false ? getCharacterById(event.target.id) || event.target : null;
       const target = targetPickState.pointResolve ? event.pointerPosition : hovered || event.pointerPosition;
       if (target) targetDistance.preview(source, target);
+      if (targetPickState.pointResolve && targetPickState.blastRadius > 0 && event.pointerPosition) void showGrenadeBlast(event.pointerPosition, targetPickState.blastRadius);
     },
     onToolClick: async (_context, event) => {
       if (!targetPickState.active) return false;
@@ -11292,7 +11321,12 @@ async function sceneMeasure() {
   return async (from, to) => distanceMeters(await lib_default.scene.grid.getDistance(from, to), scale);
 }
 var tokenCenter = async (token) => (await lib_default.scene.items.getItemBounds([token.id])).center;
+var grenadeBlast = null;
+var grenadeBlastMoving = false;
+var grenadeBlastNext = null;
 async function clearGrenadeBlast() {
+  grenadeBlast = null;
+  grenadeBlastNext = null;
   try {
     const ids = (await lib_default.scene.local.getItems()).filter((i) => i.metadata?.[GRENADE_BLAST_KEY]).map((i) => i.id);
     if (ids.length) await lib_default.scene.local.deleteItems(ids);
@@ -11301,19 +11335,46 @@ async function clearGrenadeBlast() {
   }
 }
 async function showGrenadeBlast(center, radiusMeters) {
+  if (!center) {
+    await clearGrenadeBlast();
+    return;
+  }
+  if (grenadeBlast && grenadeBlast.radiusMeters === radiusMeters) {
+    await moveGrenadeBlast(center);
+    return;
+  }
   await clearGrenadeBlast();
-  if (!center) return;
   try {
     const [dpi, scale] = await Promise.all([lib_default.scene.grid.getDpi(), lib_default.scene.grid.getScale()]), perCell = distanceMeters(1, scale);
     if (!perCell) return;
     const radius = radiusMeters / perCell * dpi;
     const shape = buildShape().shapeType("CIRCLE").width(radius * 2).height(radius * 2).position(center).fillColor("#ff5a3d").fillOpacity(0.22).strokeColor("#ff5a3d").strokeOpacity(0.9).strokeWidth(3).layer("DRAWING").locked(true).disableHit(true).metadata({ [GRENADE_BLAST_KEY]: true }).build();
     await lib_default.scene.local.addItems([shape]);
+    grenadeBlast = { id: shape.id, radiusMeters, radiusPx: radius };
   } catch (error) {
     console.warn("[Odyssey] Could not draw blast preview", error);
   }
 }
-async function pickGrenadePoint(sourceId) {
+async function moveGrenadeBlast(center) {
+  if (!grenadeBlast || !center) return;
+  grenadeBlastNext = { x: center.x, y: center.y };
+  if (grenadeBlastMoving) return;
+  grenadeBlastMoving = true;
+  try {
+    while (grenadeBlastNext && grenadeBlast) {
+      const position = grenadeBlastNext, id = grenadeBlast.id;
+      grenadeBlastNext = null;
+      await lib_default.scene.local.updateItems([id], (items) => {
+        for (const item of items) item.position = position;
+      });
+    }
+  } catch (error) {
+    console.warn("[Odyssey] Could not move blast preview", error);
+  } finally {
+    grenadeBlastMoving = false;
+  }
+}
+async function pickGrenadePoint(sourceId, radiusMeters = 0) {
   const source = getCharacterById(sourceId);
   if (!source || !canUseToken(source)) throw new Error("Character is unavailable.");
   if (targetPickState.active) await stopTargetPick();
@@ -11323,6 +11384,7 @@ async function pickGrenadePoint(sourceId) {
   targetPickState.active = true;
   measuredTargetDistance = null;
   await ensureTargetPickerTool();
+  targetPickState.blastRadius = radiusMeters;
   const picked = new Promise((resolve) => {
     targetPickState.pointResolve = resolve;
   });

@@ -148,7 +148,9 @@ export function installCharacterTools(host) {
     const cancel=()=>cleanup();
     const key=e=>{if(e.key==='Escape')cleanup();};
     const up=e=>{
-      const target=moved?chipAt(e.clientX,e.clientY)?.dataset.giveTarget:'';cleanup();if(!target)return;
+      const target=moved?chipAt(e.clientX,e.clientY)?.dataset.giveTarget:'';cleanup();
+      if(moved){const block=ev=>{ev.stopPropagation();ev.preventDefault();};window.addEventListener('click',block,{capture:true,once:true});setTimeout(()=>window.removeEventListener('click',block,true),60);} // a finished drag is not a click on the card
+      if(!target)return;
       busy=true;giveFlow(tokenId,type,id,target).catch(error=>status(error.message,'error')).finally(()=>{busy=false;render();});
     };
     window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('pointercancel',cancel);window.addEventListener('keydown',key);
@@ -241,7 +243,7 @@ export function installCharacterTools(host) {
       if(requirement.mode==='attribute'){
         const choice=await formDialog('Throw '+item.name+' · choose characteristic',[{name:'attribute',label:'Characteristic',value:'',required:true,options:[['','Choose a characteristic'],...ATTRIBUTES.map(key=>[key,key+' ('+(useOdyssey.attributes[key]||0)+')'])]}],{submitLabel:'Pick target spot',message:'Unknown skill: '+requirement.skill+'. First pass a characteristic check, then d100 vs d100.'});if(!choice)return;attribute=choice.attribute;
       }
-      const point=await host.pickPoint(tokenId);if(!point){status('Throw cancelled; no grenade spent.','info');return;}
+      const point=await host.pickPoint(tokenId,item.blastRadius);if(!point){await host.clearBlast();status('Throw cancelled; no grenade spent.','info');return;}
       const prep=await host.prepareThrow(tokenId,id,point,attribute);
       const decision=await grenadeDialog(prep,getRole()==='GM',host);if(!decision){status('Throw cancelled; no grenade spent.','info');return;}
       const result=await host.commitThrow(prep,decision);status(result.summary,'success');return;
@@ -312,13 +314,17 @@ export function installCharacterTools(host) {
     status('Saved.','success');
   }
   document.addEventListener('click',event=>{
-    const node=event.target.closest?.('[data-od-action]');if(!node||node.disabled||busy)return;
-    busy=true;document.querySelectorAll('[data-od-action]').forEach(e=>{if(e instanceof HTMLButtonElement)e.disabled=true;});
-    handle(node.dataset.odAction,node).catch(e=>status(e.message,'error')).finally(()=>{busy=false;render();if(node.isConnected)node.disabled=false;});
+    const node=event.target.closest?.('[data-od-action]');
+    if(node?.matches('.od-item-usable')){const inner=event.target.closest('button,select,input,label,summary,a,.od-grip,[data-description-title]');if(inner&&inner!==node)return;} // description / grip clicks inside a usable card are not "use"
+    if(!node||node.disabled||node.getAttribute('aria-disabled')==='true'||busy)return;
+    busy=true;document.querySelectorAll('[data-od-action]').forEach(e=>{if(e instanceof HTMLButtonElement)e.disabled=true;else if(e.matches('.od-item-usable'))e.setAttribute('aria-disabled','true');});
+    handle(node.dataset.odAction,node).catch(e=>status(e.message,'error')).finally(()=>{busy=false;render();if(node.isConnected){node.disabled=false;if(node.matches('.od-item-usable')&&!node.classList.contains('is-empty'))node.removeAttribute('aria-disabled');}});
   });
+  // Usable item cards behave like buttons for the keyboard.
+  document.addEventListener('keydown',event=>{if((event.key==='Enter'||event.key===' ')&&event.target.matches?.('.od-item-usable[data-od-action]')){event.preventDefault();event.target.click();}});
   const reload=()=>{try {library=readLibrary(window.localStorage,sanitize);storageError='';render();}catch(e){storageError=e.message;render();}};
   window.addEventListener('storage',event=>{if(event.key===LIBRARY_STORAGE_KEY)reload();});
-  const disabledWhileBusy=html=>busy?html.replaceAll('<button ', '<button disabled ').replaceAll('<select ', '<select disabled ').replaceAll('<input ', '<input disabled '):html;
+  const disabledWhileBusy=html=>busy?html.replaceAll('<button ', '<button disabled ').replaceAll('<select ', '<select disabled ').replaceAll('<input ', '<input disabled ').replaceAll('<article class="cp-card od-item-usable"','<article aria-disabled="true" class="cp-card od-item-usable"'):html;
   return {renderVehicle:token=>{
       const vehicle=host.tracker(token).odyssey.vehicle;if(!vehicle?.enabled&&getRole()!=='GM')return '';
       const driver=vehicle?.pilotTokenId&&getToken(vehicle.pilotTokenId),canExit=getRole()==='GM'||driver&&canControl(driver);

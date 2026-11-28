@@ -18,11 +18,23 @@ try{
  const state=()=>page.evaluate(()=>{const t=window.odysseyTest.data('enemy'),h=window.odysseyTest.data('hero');return {torso:t.body.Torso,effects:t.odyssey.effects,quantity:h.odyssey.inventory.items.find(i=>i.id==='nade').quantity,heroTorso:h.body.Torso.current,local:window.odysseyTest.state.local.length,status:document.querySelector('#statusBox').textContent};});
  const idle=async()=>{try{await page.waitForFunction(()=>![...document.querySelectorAll('button[data-od-action]')].some(b=>b.disabled));}catch(e){console.log('STUCK',await page.evaluate(()=>({dis:[...document.querySelectorAll('button[data-od-action]')].filter(b=>b.disabled).map(b=>b.dataset.odAction+'|'+b.dataset.id),status:document.querySelector('#statusBox').textContent,dialogs:document.querySelectorAll('dialog[open]').length})));throw e;}};
  // The panel re-renders after writes and can detach a node mid-call: retry.
- const clickThrow=async()=>{for(let i=0;i<30;i++){try{await page.evaluate(()=>document.querySelectorAll('details').forEach(d=>d.open=true));const b=page.locator('[data-od-action="throw-grenade"]');await b.scrollIntoViewIfNeeded({timeout:1000});await b.click({timeout:1000});return;}catch{await page.waitForTimeout(100);}}throw new Error('Throw button not clickable');};
+ const clickThrow=async()=>{for(let i=0;i<30;i++){try{await page.evaluate(()=>document.querySelectorAll('details').forEach(d=>d.open=true));const b=page.locator('[data-od-action="throw-grenade"]');await b.scrollIntoViewIfNeeded({timeout:1000});await b.click({timeout:1000,position:{x:200,y:4}});return;}catch{await page.waitForTimeout(100);}}throw new Error('Throw button not clickable');};
  const throwAt=async(x,y)=>{await clickThrow();
   await page.waitForFunction(()=>window.odysseyTest.state.targetMode&&/Click the map/.test(document.querySelector('#statusBox').textContent));
   await page.evaluate(([x,y])=>window.odysseyTest.state.targetMode.onToolClick({},{pointerPosition:{x,y}}),[x,y]);};
  assert.match(await page.locator('[data-od-action="throw-grenade"]').evaluate(b=>b.closest('article').textContent),/Blast 1.5 m · DMG 40 · 3 rounds/);
+ // Clicking the description button inside the card shows the description and does not start a throw; the keyboard works on the card.
+ await page.evaluate(()=>document.querySelectorAll('details').forEach(d=>d.open=true));
+ await page.locator('.od-item-usable .cp-info').scrollIntoViewIfNeeded();await page.locator('.od-item-usable .cp-info').click();await page.locator('dialog.od-description-dialog[open]').waitFor();await page.keyboard.press('Escape');await page.waitForFunction(()=>!document.querySelector('dialog[open]'));
+ assert.doesNotMatch(await page.locator('#statusBox').textContent(),/Click the map/);
+ // The blast circle follows the cursor while the spot is being picked (one shape, moved), and disappears on cancel.
+ await page.locator('.od-item-usable').focus();await page.keyboard.press('Enter');
+ await page.waitForFunction(()=>window.odysseyTest.state.targetMode&&/Click the map/.test(document.querySelector('#statusBox').textContent));
+ const blasts=()=>page.evaluate(()=>window.odysseyTest.state.local.filter(i=>i.metadata['com.codex.body-hp/grenade-blast']).map(i=>({x:i.position.x,y:i.position.y,w:i.width})));
+ await page.evaluate(()=>window.odysseyTest.state.targetMode.onToolMove({},{pointerPosition:{x:200,y:100}}));await page.waitForFunction(()=>window.odysseyTest.state.local.some(i=>i.metadata['com.codex.body-hp/grenade-blast']&&i.position.x===200));
+ await page.evaluate(()=>window.odysseyTest.state.targetMode.onToolMove({},{pointerPosition:{x:420,y:150}}));await page.waitForFunction(()=>window.odysseyTest.state.local.filter(i=>i.metadata['com.codex.body-hp/grenade-blast']).every(i=>i.position.x===420&&i.position.y===150));
+ assert.deepEqual(await blasts(),[{x:420,y:150,w:300}]);// 1.5 m radius at 100 px per metre
+ await page.evaluate(()=>window.odysseyTest.state.targetMode.onKeyDown({},{key:'Escape'}));await page.waitForFunction(()=>!window.odysseyTest.state.local.some(i=>i.metadata['com.codex.body-hp/grenade-blast']));await idle();
  // Cancelling the map pick (Esc) spends nothing.
  await clickThrow();await page.waitForFunction(()=>window.odysseyTest.state.targetMode&&/Click the map/.test(document.querySelector('#statusBox').textContent));
  await page.evaluate(()=>window.odysseyTest.state.targetMode.onKeyDown({},{key:'Escape'}));await page.waitForFunction(()=>/Throw cancelled/.test(document.querySelector('#statusBox').textContent));await idle();assert.equal((await state()).quantity,5);
@@ -66,6 +78,6 @@ try{
  await throwAt(300,100);await page.locator('dialog.od-grenade-dialog[open]').waitFor();await page.locator('dialog [name="option"]').selectOption('thrower');
  assert.deepEqual(await page.locator('dialog .od-avoid b').allTextContents(),['Odyssey Ranger']);await page.locator('dialog button[type="submit"]').click();
  await page.waitForFunction(()=>window.odysseyTest.data('hero').odyssey.inventory.items.find(i=>i.id==='nade').quantity===0);await page.waitForFunction(()=>/drops at the thrower/.test(document.querySelector('#statusBox').textContent));s=await state();assert.equal(s.heroTorso,2);
- assert.equal(await page.locator('[data-od-action="throw-grenade"]').isDisabled(),true);
- assert.deepEqual(errors,[]);console.log('Grenade flow passed: difficulty bands, criticals, scatter, damage zones, cancel, preview circle, damage, effect and duration, avoided, dud, thrower override, empty stock.');
+ assert.equal(await page.locator('.od-item-usable.is-empty').count(),1);assert.equal(await page.locator('[data-od-action="throw-grenade"]').count(),0);// empty stack: not clickable
+ assert.deepEqual(errors,[]);console.log('Grenade flow passed: clickable card, circle follows the cursor, difficulty bands, criticals, scatter, damage zones, cancel, preview circle, damage, effect and duration, avoided, dud, thrower override, empty stock.');
 }catch(error){console.error(error);process.exitCode=1;}finally{await browser.close();server.close();}

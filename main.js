@@ -191,6 +191,7 @@ const targetPickState = {
   toolReady: false,
   restoring: false,
   pointResolve: null,
+  blastRadius: 0,
 };
 
 function rebuildSceneCaches() {
@@ -1778,6 +1779,8 @@ async function restorePreviousTool() {
 
 async function stopTargetPick(statusMessage = "", statusKind = "info") {
   const pendingPoint = targetPickState.pointResolve;targetPickState.pointResolve = null; // a cancelled map-point pick resolves with null
+  if (pendingPoint) void clearGrenadeBlast();
+  targetPickState.blastRadius = 0;
   const wasActive = targetPickState.active;
   targetPickState.active = false;
   targetPickState.attackerTokenId = null;
@@ -1816,7 +1819,7 @@ async function ensureTargetPickerTool() {
       if(!targetPickState.active||!targetDistance)return;
       const source=getCharacterById(targetPickState.attackerTokenId);if(!source||!canUseToken(source))return;
       const hovered=event.target&&isCharacterToken(event.target)&&event.target.visible!==false?getCharacterById(event.target.id)||event.target:null;
-      const target=targetPickState.pointResolve?event.pointerPosition:(hovered||event.pointerPosition);if(target)targetDistance.preview(source,target);
+      const target=targetPickState.pointResolve?event.pointerPosition:(hovered||event.pointerPosition);if(target)targetDistance.preview(source,target);if(targetPickState.pointResolve&&targetPickState.blastRadius>0&&event.pointerPosition)void showGrenadeBlast(event.pointerPosition,targetPickState.blastRadius);
     },
     onToolClick: async (_context, event) => {
       if (!targetPickState.active) return false;
@@ -4770,15 +4773,20 @@ async function sceneMeasure() {
   return async (from, to) => distanceMeters(await OBR.scene.grid.getDistance(from, to), scale);
 }
 const tokenCenter = async (token) => (await OBR.scene.items.getItemBounds([token.id])).center;
+let grenadeBlast = null; // { id, radiusMeters, radiusPx } while a blast circle is on the map
+let grenadeBlastMoving = false, grenadeBlastNext = null;
 async function clearGrenadeBlast() {
+  grenadeBlast = null; grenadeBlastNext = null;
   try {
     const ids = (await OBR.scene.local.getItems()).filter((i) => i.metadata?.[GRENADE_BLAST_KEY]).map((i) => i.id);
     if (ids.length) await OBR.scene.local.deleteItems(ids);
   } catch (error) { console.warn("[Odyssey] Could not clear blast preview", error); }
 }
+// Draws the circle, or just moves it when the radius is unchanged (cheap enough for pointer moves).
 async function showGrenadeBlast(center, radiusMeters) {
+  if (!center) { await clearGrenadeBlast(); return; }
+  if (grenadeBlast && grenadeBlast.radiusMeters === radiusMeters) { await moveGrenadeBlast(center); return; }
   await clearGrenadeBlast();
-  if (!center) return;
   try {
     const [dpi, scale] = await Promise.all([OBR.scene.grid.getDpi(), OBR.scene.grid.getScale()]), perCell = distanceMeters(1, scale);
     if (!perCell) return;
@@ -4787,10 +4795,25 @@ async function showGrenadeBlast(center, radiusMeters) {
       .fillColor("#ff5a3d").fillOpacity(0.22).strokeColor("#ff5a3d").strokeOpacity(0.9).strokeWidth(3)
       .layer("DRAWING").locked(true).disableHit(true).metadata({ [GRENADE_BLAST_KEY]: true }).build();
     await OBR.scene.local.addItems([shape]);
+    grenadeBlast = { id: shape.id, radiusMeters, radiusPx: radius };
   } catch (error) { console.warn("[Odyssey] Could not draw blast preview", error); }
 }
+// Latest position wins; at most one scene write in flight.
+async function moveGrenadeBlast(center) {
+  if (!grenadeBlast || !center) return;
+  grenadeBlastNext = { x: center.x, y: center.y };
+  if (grenadeBlastMoving) return;
+  grenadeBlastMoving = true;
+  try {
+    while (grenadeBlastNext && grenadeBlast) {
+      const position = grenadeBlastNext, id = grenadeBlast.id; grenadeBlastNext = null;
+      await OBR.scene.local.updateItems([id], (items) => { for (const item of items) item.position = position; });
+    }
+  } catch (error) { console.warn("[Odyssey] Could not move blast preview", error); }
+  finally { grenadeBlastMoving = false; }
+}
 // Resolves with a map point, or null when cancelled (Esc, tool change).
-async function pickGrenadePoint(sourceId) {
+async function pickGrenadePoint(sourceId, radiusMeters = 0) {
   const source = getCharacterById(sourceId);
   if (!source || !canUseToken(source)) throw new Error("Character is unavailable.");
   if (targetPickState.active) await stopTargetPick();
@@ -4800,6 +4823,7 @@ async function pickGrenadePoint(sourceId) {
   targetPickState.active = true;
   measuredTargetDistance = null;
   await ensureTargetPickerTool();
+  targetPickState.blastRadius = radiusMeters;
   const picked = new Promise((resolve) => { targetPickState.pointResolve = resolve; });
   await OBR.tool.activateTool(TARGET_PICK_TOOL_ID);
   await OBR.tool.activateMode(TARGET_PICK_TOOL_ID, TARGET_PICK_MODE_ID);

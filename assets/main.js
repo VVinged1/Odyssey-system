@@ -524,6 +524,15 @@ function effectiveOdyssey(base) {
     const penalties = armor.key === "light_armor" ? { Agility: -1, Endurance: -1 } : armor.key === "medium_armor" ? { Agility: -2, Endurance: -2, Strength: -2 } : { Agility: -4, Endurance: -5, Strength: -4 };
     rows3.push({ id: "armor-penalty", name: `${armor.name} \xB7 untrained (${armor.total})`, bonuses: { attributes: penalties, skills: {} }, passive: true });
   }
+  if (trained && armor.key && armor.key !== "light_armor") {
+    const heavy = armor.key !== "medium_armor", movement = heavy ? -6 : -3, parry = heavy ? 3 : armor.total > 70 ? 1 : 0;
+    const skills = parry && available.has("Parry") && Object.hasOwn(o.skills, "Parry") ? { Parry: -Math.min(parry, o.skills.Parry) } : {};
+    for (const [k, v] of Object.entries(skills)) {
+      o.skills[k] += v;
+      skillMods[k] = (skillMods[k] || 0) + v;
+    }
+    rows3.push({ id: "armor-training", name: `${armor.name} \xB7 trained (${armor.total}) \xB7 ` + (heavy ? "stealth auto-fails; standing up costs movement and an action" : "stealth bonus -30"), bonuses: { attributes: {}, skills, movement }, passive: true });
+  }
   o.modifiers = { attributes: {}, skills: skillMods, accuracy: 0, movement: 0 };
   for (const row of rows3) for (const [k, v] of Object.entries(row.bonuses?.attributes || {})) o.modifiers.attributes[k] = (o.modifiers.attributes[k] || 0) + v;
   o.modifiers.movement = rows3.reduce((sum, row) => sum + (Number(row.bonuses?.movement) || 0), 0);

@@ -572,6 +572,7 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     leaveZone: r.leaveZone === void 0 ? true : r.leaveZone === true,
     thermal: r.thermal === true,
     gasProtection: r.gasProtection === true,
+    armorRelief: r.armorRelief === true,
     cloud: ["smoke", "gas"].includes(r.cloud) ? r.cloud : "",
     blastRadius: num(r.blastRadius, 999),
     blastDamage: int(r.blastDamage, 999),

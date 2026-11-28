@@ -453,6 +453,7 @@ function armorSummary(o) {
   const key = total <= 0 ? null : total <= 70 ? "light_armor" : total <= 140 ? "medium_armor" : total <= 260 ? "heavy_armor" : "superheavy_armor";
   return { total, key, name: key ? ARMOR_TRAINING[key] : "No armor" };
 }
+var armorReliefActive = (o) => (o?.inventory?.items || []).some((i) => i.armorRelief && i.quantity > 0 && itemActive(i) && !i.offline && ["armor", "shield", "implant"].includes(i.kind) && i.equippedPart);
 function effectiveOdyssey(base) {
   var _a, _b, _c, _d;
   const o = structuredClone(base), rows3 = [], canonical = /* @__PURE__ */ new Map(), available = /* @__PURE__ */ new Set(), direct = /* @__PURE__ */ new Set();
@@ -519,13 +520,14 @@ function effectiveOdyssey(base) {
   }
   o.availableSkills = [...available];
   for (const [k, v] of Object.entries(skillMods)) o.skills[k] = Math.max(0, Math.min(Object.hasOwn(ARMOR_TRAINING, k) ? 1 : 10, o.skills[k] + v));
-  const armor = armorSummary(o), trained = !armor.key || (o.skills[armor.key] || 0) >= 1;
-  if (!trained) {
+  const armor = armorSummary(o), relief = armorReliefActive(o), trained = !armor.key || (o.skills[armor.key] || 0) >= 1;
+  o.armorRelief = relief;
+  if (!trained && !relief) {
     const penalties = armor.key === "light_armor" ? { Agility: -1, Endurance: -1 } : armor.key === "medium_armor" ? { Agility: -2, Endurance: -2, Strength: -2 } : { Agility: -4, Endurance: -5, Strength: -4 };
     rows3.push({ id: "armor-penalty", name: `${armor.name} \xB7 untrained (${armor.total})`, bonuses: { attributes: penalties, skills: {} }, passive: true });
   }
-  if (trained && armor.key && armor.key !== "light_armor") {
-    const heavy = armor.key !== "medium_armor", movement = heavy ? -6 : -3, parry = heavy ? 3 : armor.total > 70 ? 1 : 0;
+  if (trained && !relief && armor.key && armor.key !== "light_armor") {
+    const heavy = armor.key !== "medium_armor", movement = armor.key === "superheavy_armor" ? -6 : -3, parry = heavy ? 3 : armor.total > 70 ? 1 : 0;
     const skills = parry && available.has("Parry") && Object.hasOwn(o.skills, "Parry") ? { Parry: -Math.min(parry, o.skills.Parry) } : {};
     for (const [k, v] of Object.entries(skills)) {
       o.skills[k] += v;
@@ -1006,6 +1008,7 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     leaveZone: r.leaveZone === void 0 ? true : r.leaveZone === true,
     thermal: r.thermal === true,
     gasProtection: r.gasProtection === true,
+    armorRelief: r.armorRelief === true,
     cloud: ["smoke", "gas"].includes(r.cloud) ? r.cloud : "",
     blastRadius: num(r.blastRadius, 999),
     blastDamage: int(r.blastDamage, 999),
@@ -6969,7 +6972,7 @@ function inventoryView(tracker, gm, recipients = []) {
   const edit = (type, id) => gm ? `<button type="button" data-od-action="duplicate-entry" data-entry-type="${type}" data-id="${esc2(id)}">Duplicate</button><button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Edit item">\u270E</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Remove item">\xD7</button>` : "";
   const empPills = (m, isWeapon = false) => {
     const hpMax = Number(m.hp) || 0, hpPill = (m.kind === "implant" || isWeapon) && hpMax ? '<span class="cp-pill' + ((m.hpDamage || 0) >= hpMax ? " bad" : "") + '" title="Critical durability: how many critical hits it can take">CD ' + Math.max(0, hpMax - (m.hpDamage || 0)) + "/" + hpMax + "</span>" : "";
-    return (m.gasProtection ? '<span class="cp-pill" title="Gas protection: no Endurance penalty or check in gas clouds">Gas-proof</span>' : "") + (m.thermal ? '<span class="cp-pill" title="Thermal imager: sees through smoke clouds">Thermal</span>' : "") + (m.electronic ? '<span class="cp-pill" title="Electronic: affected by EMP">\u26A1 EMP ' + (m.empProtection || 0) + "</span>" : "") + hpPill + (m.offline ? '<span class="cp-pill bad">' + (m.offline === "burned" ? "Burned out" : "Offline" + (m.offlineNote ? " \xB7 " + esc2(m.offlineNote) : "")) + "</span>" : "");
+    return (m.armorRelief ? '<span class="cp-pill" title="Cancels armor penalties while worn and working">No armor penalties</span>' : "") + (m.gasProtection ? '<span class="cp-pill" title="Gas protection: no Endurance penalty or check in gas clouds">Gas-proof</span>' : "") + (m.thermal ? '<span class="cp-pill" title="Thermal imager: sees through smoke clouds">Thermal</span>' : "") + (m.electronic ? '<span class="cp-pill" title="Electronic: affected by EMP">\u26A1 EMP ' + (m.empProtection || 0) + "</span>" : "") + hpPill + (m.offline ? '<span class="cp-pill bad">' + (m.offline === "burned" ? "Burned out" : "Offline" + (m.offlineNote ? " \xB7 " + esc2(m.offlineNote) : "")) + "</span>" : "");
   };
   const restoreBtn = (type, id, m) => {
     if (!gm) return "";
@@ -7070,7 +7073,7 @@ function captureBlueprint(tracker, type, id) {
     }
   } else {
     values = {};
-    for (const key of ["kind", "name", "description", "armor", "criticalMax", "playerRemovable", "slots", "subtype", "healCritical", "abilities", "bonuses", "blastRadius", "blastDamage", "blastPenetration", "effectDuration", "electronic", "empProtection", "empStrength", "hp", "leaveZone", "thermal", "gasProtection", "cloud"]) if (entry[key] !== void 0) values[key] = structuredClone(entry[key]);
+    for (const key of ["kind", "name", "description", "armor", "criticalMax", "playerRemovable", "slots", "subtype", "healCritical", "abilities", "bonuses", "blastRadius", "blastDamage", "blastPenetration", "effectDuration", "electronic", "empProtection", "empStrength", "hp", "leaveZone", "thermal", "gasProtection", "armorRelief", "cloud"]) if (entry[key] !== void 0) values[key] = structuredClone(entry[key]);
     values.quantity = 1;
     values.criticalDamage = 0;
     values.slots ?? (values.slots = [entry.slot || "any"]);
@@ -7490,6 +7493,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     return '<div class="od-emp-row"><label class="od-check"><input name="electronic" type="checkbox" ' + (on ? "checked" : "") + '>Electronic: affected by EMP</label><label class="od-emp-protection" ' + (on ? "" : "hidden") + '>EMP protection<input name="empProtection" type="number" min="-99" max="999" step="1" value="' + esc2(protection) + '"></label></div>';
   };
   const gasBox = () => checkbox("gasProtection", "Gas protection: no Endurance penalty and no Endurance check in gas clouds (worn)", values.gasProtection);
+  const reliefBox = () => checkbox("armorRelief", "Negates armor penalties: attributes, Parry and movement (worn, e.g. an exoskeleton; not while EMP-offline)", values.armorRelief);
   const thermalBox = () => checkbox("thermal", "Thermal imager: sees through smoke clouds (worn armor, shield or implant; a carried resource)", values.thermal);
   const cdNote = '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is burned out or destroyed.' + (existing.id ? " CD taken: critical damage already suffered (GM correction)." : "") + "</p>";
   const electronics = (kind) => {
@@ -7580,6 +7584,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     if (form.elements.leaveZone) values.leaveZone = form.elements.leaveZone.checked;
     if (form.elements.thermal) values.thermal = form.elements.thermal.checked;
     if (form.elements.gasProtection) values.gasProtection = form.elements.gasProtection.checked;
+    if (form.elements.armorRelief) values.armorRelief = form.elements.armorRelief.checked;
     const bonuses = { attributes: {}, skills: {}, skillCategories: {} };
     for (const input of form.querySelectorAll('[name^="attr:"],[name^="skill:"]')) {
       const [kind, ...key] = input.name.split(":");
@@ -7624,7 +7629,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     }
     if (["armor", "shield", "implant"].includes(kind)) {
       html += field("armor", "Armor", values.armor ?? 0, "number") + field("criticalMax", kind === "implant" ? "Body part CD bonus" : "CD", values.criticalMax ?? 1, "number") + (kind === "implant" ? "" : field("criticalDamage", "CD taken", values.criticalDamage ?? 0, "number")) + (kind === "implant" ? '<p class="cp-muted">Body part CD bonus: adds to the critical durability (CD) of the body part it is installed in. Equipping does not heal wounds.</p>' : '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is destroyed.</p>') + '<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots \xB7 choose allowed parts</legend>' + [["any", "Any part"], ...parts, ...values.slots.filter((key) => key !== "any" && !parts.some(([k]) => k === key)).map((key) => [key, key])].map(([key, label]) => checkbox("equipmentSlot", label, values.slots.includes(key)).replace('name="equipmentSlot"', 'name="equipmentSlot" value="' + esc2(key) + '"')).join("") + "</fieldset>";
-      html += thermalBox() + gasBox() + electronics(kind);
+      html += thermalBox() + gasBox() + (kind === "implant" ? reliefBox() : "") + electronics(kind);
       if (kind === "implant") html += checkbox("playerRemovable", "Player may equip / remove this implant", values.playerRemovable) + bonusEditor(values.bonuses, true, false) + `<fieldset><legend>Granted abilities \xB7 available only while equipped</legend><div data-abilities>${(values.abilities || []).map(abilityRow).join("")}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
     }
     host.innerHTML = html;

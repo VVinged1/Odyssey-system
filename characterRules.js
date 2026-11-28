@@ -24,6 +24,8 @@ export function armorSummary(o) {
   // SOURCE boundaries: 1–70, 71–140, 141–260, 261+. Trained removes penalties per requested rule.
   return {total,key,name:key?ARMOR_TRAINING[key]:'No armor'};
 }
+// Worn, working equipment (an exoskeleton implant, for example) that cancels every armor penalty. An EMP-offline or destroyed module does not.
+export const armorReliefActive=o=>(o?.inventory?.items||[]).some(i=>i.armorRelief&&i.quantity>0&&itemActive(i)&&!i.offline&&['armor','shield','implant'].includes(i.kind)&&i.equippedPart);
 export function effectiveOdyssey(base) {
   const o=structuredClone(base),rows=[],canonical=new Map(),available=new Set(),direct=new Set();
   o.baseAttributes=structuredClone(base.attributes);o.baseSkills={};o.grantedSkills={};o.skillAliases={};
@@ -59,14 +61,15 @@ export function effectiveOdyssey(base) {
   }row.bonuses={...row.bonuses,skills};}
   o.availableSkills=[...available];
   for(const [k,v]of Object.entries(skillMods))o.skills[k]=Math.max(0,Math.min(Object.hasOwn(ARMOR_TRAINING,k)?1:10,o.skills[k]+v));
-  const armor=armorSummary(o),trained=!armor.key||(o.skills[armor.key]||0)>=1;
-  if(!trained) {
+  const armor=armorSummary(o),relief=armorReliefActive(o),trained=!armor.key||(o.skills[armor.key]||0)>=1;
+  o.armorRelief=relief;
+  if(!trained&&!relief) {
     const penalties=armor.key==='light_armor'?{Agility:-1,Endurance:-1}:armor.key==='medium_armor'?{Agility:-2,Endurance:-2,Strength:-2}:{Agility:-4,Endurance:-5,Strength:-4};
     rows.push({id:'armor-penalty',name:`${armor.name} · untrained (${armor.total})`,bonuses:{attributes:penalties,skills:{}},passive:true});
   }
-  if(trained&&armor.key&&armor.key!=='light_armor') {
-    // Penalties that remain even with the training: movement (-3 m medium, -6 m heavy and above) and the Parry skill (-1 medium over 70, -3 heavy and above).
-    const heavy=armor.key!=='medium_armor',movement=heavy?-6:-3,parry=heavy?3:(armor.total>70?1:0);
+  if(trained&&!relief&&armor.key&&armor.key!=='light_armor') {
+    // Penalties that remain even with the training: movement (-3 m medium and heavy, -6 m superheavy) and the Parry skill (-1 medium over 70, -3 heavy and above).
+    const heavy=armor.key!=='medium_armor',movement=armor.key==='superheavy_armor'?-6:-3,parry=heavy?3:(armor.total>70?1:0);
     const skills=parry&&available.has('Parry')&&Object.hasOwn(o.skills,'Parry')?{Parry:-Math.min(parry,o.skills.Parry)}:{};
     for(const [k,v] of Object.entries(skills)){o.skills[k]+=v;skillMods[k]=(skillMods[k]||0)+v;}
     rows.push({id:'armor-training',name:`${armor.name} · trained (${armor.total}) · `+(heavy?'stealth auto-fails; standing up costs movement and an action':'stealth bonus -30'),bonuses:{attributes:{},skills,movement},passive:true});

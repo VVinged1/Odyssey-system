@@ -28,7 +28,7 @@ try{
  // ---- GM: the area stays on the map, drawn for everyone (a shared scene item, not a local preview).
  await throwItem('frag',300,100);await detonate();await page.waitForFunction(()=>window.odysseyTest.state.items.some(i=>i.metadata&&i.metadata['com.codex.body-hp/grenade-zone']));await idle();
  let z=await zones();assert.equal(z.length,1);
- assert.deepEqual([z[0].name,z[0].kind,z[0].w,z[0].x,z[0].y,z[0].color,z[0].locked,z[0].disableHit,z[0].layer,z[0].shape],['Frag · Odyssey Ranger','frag',600,300,100,'#ff5a3d',undefined,undefined,'DRAWING','CIRCLE']);// 3 m at 100 px per metre
+ assert.deepEqual([z[0].name,z[0].kind,z[0].w,z[0].x,z[0].y,z[0].color,z[0].locked,z[0].disableHit,z[0].layer,z[0].shape],['Frag · Odyssey Ranger','frag',600,300,100,'#ff5a3d',true,true,'DRAWING','CIRCLE']);// 3 m at 100 px per metre
  assert.equal(await page.evaluate(()=>window.odysseyTest.state.local.filter(i=>i.metadata&&i.metadata['com.codex.body-hp/grenade-blast']).length),0,'the aiming preview is gone, the zone is not local');
  await throwItem('smoke',150,100);await detonate();await page.waitForFunction(()=>window.odysseyTest.state.items.filter(i=>i.metadata&&i.metadata['com.codex.body-hp/grenade-zone']).length===2);await idle();
  await throwItem('emp',200,100);await detonate();await page.waitForFunction(()=>window.odysseyTest.state.items.filter(i=>i.metadata&&i.metadata['com.codex.body-hp/grenade-zone']).length===3);await idle();

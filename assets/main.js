@@ -11750,7 +11750,7 @@ async function createGrenadeZoneShape(zone) {
   const [dpi, scale] = await Promise.all([lib_default.scene.grid.getDpi(), lib_default.scene.grid.getScale()]), perCell = distanceMeters(1, scale);
   if (!perCell) throw new Error("Set scene ruler units to metres or feet to draw the blast area.");
   const radius = zone.radiusMeters / perCell * dpi, style = ZONE_STYLES[zone.kind];
-  const shape = buildShape().id(zone.id).name(zone.name).shapeType("CIRCLE").width(radius * 2).height(radius * 2).position(zone.center).fillColor(style.color).fillOpacity(style.fill).strokeColor(style.color).strokeOpacity(0.95).strokeWidth(3).strokeDash([14, 8]).layer("DRAWING").metadata({ [GRENADE_ZONE_KEY]: { kind: zone.kind, radiusMeters: zone.radiusMeters, radiusPx: radius, center: zone.center, origin: zone.center, name: zone.name } }).build();
+  const shape = buildShape().id(zone.id).name(zone.name).shapeType("CIRCLE").width(radius * 2).height(radius * 2).position(zone.center).fillColor(style.color).fillOpacity(style.fill).strokeColor(style.color).strokeOpacity(0.95).strokeWidth(3).strokeDash([14, 8]).layer("DRAWING").locked(true).disableHit(true).metadata({ [GRENADE_ZONE_KEY]: { kind: zone.kind, radiusMeters: zone.radiusMeters, radiusPx: radius, center: zone.center, origin: zone.center, name: zone.name } }).build();
   await lib_default.scene.items.addItems([shape]);
   scheduleCloudSync();
 }

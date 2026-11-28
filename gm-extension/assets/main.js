@@ -5502,7 +5502,7 @@ function renderRosters() {
   const chars = getCharacters();
   const row = (t) => {
     const data = getTrackerData(t);
-    return '<article class="cp-card cp-row"><b>' + esc(getCharacterName(t)) + '</b><span class="cp-muted">' + esc(data.odyssey.owner.playerName || "Unassigned") + '</span><button type="button" data-roster-select="' + esc(t.id) + '">Select On Map</button><span class="cp-pill">' + (isTrackedCharacter(t) ? "Initialized" : "Ready") + " \xB7 HP " + Object.values(data.body).reduce((sum, p) => sum + p.current, 0) + "/" + Object.values(data.body).reduce((sum, p) => sum + p.max, 0) + "</span></article>";
+    return '<article class="cp-card cp-row"><b>' + esc(getCharacterName(t)) + '</b><span class="cp-muted">' + esc(data.odyssey.owner.playerName || "Unassigned") + '</span><button type="button" data-roster-select="' + esc(t.id) + '">Select On Map</button><span class="cp-pill">' + (isTrackedCharacter(t) ? "Initialized" : "Ready") + " \xB7 CD " + Object.values(data.body).reduce((sum, p) => sum + p.current, 0) + "/" + Object.values(data.body).reduce((sum, p) => sum + p.max, 0) + "</span></article>";
   };
   host.innerHTML = [["Tracked Characters", chars.filter(isTrackedCharacter)], ["All Character Tokens", chars]].map(([label, items]) => '<section class="panel"><details open><summary>' + label + " \xB7 " + items.length + '</summary><div class="cp-list">' + items.map(row).join("") + "</div></details></section>").join("");
 }
@@ -5665,11 +5665,11 @@ function formatEnvironmentAttackDebug({
     `Base Parry: ${baseTargetParry}`,
     `Effective Parry: ${targetParry}`,
     `Armor: ${targetArmor}`,
-    `Target HP: ${formatStateTransition(beforeHp, afterHp)}`
+    `Target CD: ${formatStateTransition(beforeHp, afterHp)}`
   ];
   if (specialActive) {
     lines.push(`Special Armor: ${specialArmor}`);
-    lines.push(`Special HP: ${formatStateTransition(specialBeforeHp, specialAfterHp)}`);
+    lines.push(`Special CD: ${formatStateTransition(specialBeforeHp, specialAfterHp)}`);
   }
   return lines.join("\n");
 }

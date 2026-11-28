@@ -688,7 +688,7 @@ function playerBodyPartsView(data, names) {
     const p = data.body[key];
     return p && !p.hidden && (key !== "Special" || p.max > 0 || p.current > 0 || p.minor || p.serious);
   });
-  return '<div class="body-table-wrap" data-player-body-parts><table class="body-table od-body-readonly"><thead><tr><th>Part</th><th>HP</th><th>Armor</th><th>M / S / C</th></tr></thead><tbody>' + parts.map((key) => {
+  return '<div class="body-table-wrap" data-player-body-parts><table class="body-table od-body-readonly"><thead><tr><th>Part</th><th title="Critical durability">CD</th><th>Armor</th><th>M / S / C</th></tr></thead><tbody>' + parts.map((key) => {
     const p = data.body[key], w = partWounds(data, key);
     return '<tr data-body-part="' + esc(key) + '"><td>' + esc(p.label || key) + "</td><td>" + p.current + " / " + p.max + "</td><td>" + p.armor + "</td><td>" + w.minor + " / " + w.serious + " / " + w.critical + "</td></tr>";
   }).join("") + "</tbody></table></div>";
@@ -1214,7 +1214,7 @@ function saveInventoryEntry(tracker, origin, values, id) {
   }
   if (kind === "implant") row.criticalDamage = 0;
   if (row.equippedPart && row.quantity > 1 && o.inventory.items.length >= 1e3) throw new Error("Inventory is full; cannot separate equipped and spare items.");
-  if (row.criticalDamage > row.criticalMax) throw new Error("Critical damage cannot exceed durability.");
+  if (row.criticalDamage > row.criticalMax) throw new Error("Critical damage cannot exceed critical durability.");
   if (same?.equippedPart && !equipmentFits(row, same.equippedPart, tracker.body[same.equippedPart])) throw new Error("Unequip before changing the equipment slot.");
   if (same) Object.assign(same, row);
   else {
@@ -6723,7 +6723,7 @@ function inventoryView(tracker, gm, recipients = []) {
   const o = tracker.odyssey, inv = o.inventory;
   const edit = (type, id) => gm ? `<button type="button" class="cp-pencil" data-od-action="edit-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Edit item">\u270E</button><button type="button" class="danger cp-pencil" data-od-action="delete-entry" data-entry-type="${type}" data-id="${esc2(id)}" aria-label="Remove item">\xD7</button>` : "";
   const empPills = (m, isWeapon = false) => {
-    const hpMax = Number(m.hp) || 0, hpPill = (m.kind === "implant" || isWeapon) && hpMax ? '<span class="cp-pill' + ((m.hpDamage || 0) >= hpMax ? " bad" : "") + '" title="Critical hits it can take">Durability ' + Math.max(0, hpMax - (m.hpDamage || 0)) + "/" + hpMax + "</span>" : "";
+    const hpMax = Number(m.hp) || 0, hpPill = (m.kind === "implant" || isWeapon) && hpMax ? '<span class="cp-pill' + ((m.hpDamage || 0) >= hpMax ? " bad" : "") + '" title="Critical durability: how many critical hits it can take">CD ' + Math.max(0, hpMax - (m.hpDamage || 0)) + "/" + hpMax + "</span>" : "";
     return (m.electronic ? '<span class="cp-pill" title="Electronic: affected by EMP">\u26A1 EMP ' + (m.empProtection || 0) + "</span>" : "") + hpPill + (m.offline ? '<span class="cp-pill bad">' + (m.offline === "burned" ? "Burned out" : "Offline" + (m.offlineNote ? " \xB7 " + esc2(m.offlineNote) : "")) + "</span>" : "");
   };
   const restoreBtn = (type, id, m) => {
@@ -6749,7 +6749,7 @@ function inventoryView(tracker, gm, recipients = []) {
     }
     const action = usable && !equipment ? subtype === "grenade" ? "throw-grenade" : "use-item" : "", verb = subtype === "grenade" ? "throw" : "use";
     const cardAttrs = action ? ' role="button" tabindex="0" aria-label="' + (verb === "throw" ? "Throw " : "Use ") + esc2(i.name) + '"' + (i.quantity ? ' data-od-action="' + action + '" data-id="' + esc2(i.id) + '" title="Click to ' + verb + '"' : ' aria-disabled="true" title="None left"') : "";
-    return '<article class="cp-card' + (action ? " od-item-usable" + (i.quantity ? "" : " is-empty") : "") + '"' + cardAttrs + '><div class="cp-row">' + (i.equippedPart || !i.quantity ? "" : grip("item", i.id)) + "<b>" + esc2(i.name) + '</b><span class="cp-pill">' + esc2(usable ? subtype : i.kind) + '</span><span class="cp-pill">\xD7' + i.quantity + "</span>" + (i.armor ? '<span class="cp-pill">Armor ' + i.armor + "</span>" : "") + (i.kind === "implant" && i.criticalMax ? '<span class="cp-pill">Body durability +' + i.criticalMax + "</span>" : i.criticalMax ? '<span class="cp-pill ' + (broken ? "bad" : "") + '">Durability ' + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + "</span>" : "") + (usable && subtype === "grenade" && i.blastRadius ? '<span class="cp-pill">Blast ' + i.blastRadius + " m" + (i.blastDamage ? " \xB7 DMG " + i.blastDamage : "") + (i.effectDuration ? " \xB7 " + esc2(i.effectDuration) : "") + "</span>" : "") + (usable && i.useSkill ? '<span class="cp-pill">Use: ' + esc2(i.useSkill) + "</span>" : "") + empPills(i) + descriptionButton(i.name, i.description) + restoreBtn("item", i.id, i) + edit("item", i.id) + "</div>" + (bonusText(i.bonuses) ? '<p class="cp-muted">' + esc2(bonusText(i.bonuses)) + "</p>" : "") + '<div class="cp-row">' + controls + "</div></article>";
+    return '<article class="cp-card' + (action ? " od-item-usable" + (i.quantity ? "" : " is-empty") : "") + '"' + cardAttrs + '><div class="cp-row">' + (i.equippedPart || !i.quantity ? "" : grip("item", i.id)) + "<b>" + esc2(i.name) + '</b><span class="cp-pill">' + esc2(usable ? subtype : i.kind) + '</span><span class="cp-pill">\xD7' + i.quantity + "</span>" + (i.armor ? '<span class="cp-pill">Armor ' + i.armor + "</span>" : "") + (i.kind === "implant" && i.criticalMax ? '<span class="cp-pill" title="Body part critical durability bonus">Body CD +' + i.criticalMax + "</span>" : i.criticalMax ? '<span class="cp-pill ' + (broken ? "bad" : "") + '" title="Critical durability">CD ' + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + "</span>" : "") + (usable && subtype === "grenade" && i.blastRadius ? '<span class="cp-pill">Blast ' + i.blastRadius + " m" + (i.blastDamage ? " \xB7 DMG " + i.blastDamage : "") + (i.effectDuration ? " \xB7 " + esc2(i.effectDuration) : "") + "</span>" : "") + (usable && i.useSkill ? '<span class="cp-pill">Use: ' + esc2(i.useSkill) + "</span>" : "") + empPills(i) + descriptionButton(i.name, i.description) + restoreBtn("item", i.id, i) + edit("item", i.id) + "</div>" + (bonusText(i.bonuses) ? '<p class="cp-muted">' + esc2(bonusText(i.bonuses)) + "</p>" : "") + '<div class="cp-row">' + controls + "</div></article>";
   };
   const abilities = activeImplantAbilities(o).map(({ item, ability, key }) => '<article class="cp-card cp-row"><b>' + esc2(ability.name) + '</b><span class="cp-muted">' + esc2(item.name) + "</span>" + descriptionButton(ability.name, ability.description) + (ability.kind === "attack" ? '<span class="cp-pill">DMG ' + ability.damage + " \xB7 " + esc2(ability.skill) + '</span><button type="button" data-od-action="implant-attack" data-key="' + esc2(key) + '">Prepare attack</button>' : '<button type="button" data-od-action="activate-implant" data-id="' + esc2(item.id) + '" data-ability-id="' + esc2(ability.id) + '" ' + ((o.effects || []).some((e) => e.id === "implant-effect:" + item.id + ":" + ability.id) ? "disabled" : "") + ">Activate bonuses</button>") + "</article>").join("");
   const equippedItems = inv.items.filter((i) => i.equippedPart).map(renderItem).join("");
@@ -6779,7 +6779,7 @@ function templatesView(library, gm) {
 
 // ui/compactHud.js
 function compactHud({ token, tracker, floating, target, targetData, skills, weapons, draft: draft2, parts, ammunition }) {
-  return `<section class="od-hud cp-screen"><div class="cp-row"><div><span class="cp-section-title">Character</span><h3>${esc2(token.name || "Character")}</h3></div><span class="cp-pill">${Object.entries(tracker.body).filter(([k]) => !["Shield", "Special"].includes(k)).reduce((n2, [, p]) => n2 + p.current, 0)} HP</span><button type="button" data-action="${floating ? "close-character-hud" : "open-character-hud"}" class="secondary">${floating ? "Close HUD" : "Floating HUD"}</button></div><div class="od-hud-grid"><div class="cp-card"><div class="cp-section-title">Weapon & skill</div><label>Weapon<select data-hud-attack-field="weaponName">${weapons}</select></label><label>Skill<select data-hud-attack-field="skill">${skills}</select></label>${ammunition.replaceAll("data-attack-field=", "data-hud-attack-field=")}</div><div class="cp-card"><div class="cp-section-title">Target</div><div class="cp-row"><b>${esc2(target?.name || "No target selected")}</b><span data-target-distance class="od-target-distance"></span><span data-range-modifier="attack" class="od-range-readout cp-muted"></span><button type="button" data-action="pick-attack-target">Pick on map</button></div><label>Body zone<select data-hud-attack-field="targetPart">${parts.map(([key, label]) => `<option value="${esc2(key)}" ${key === draft2.targetPart ? "selected" : ""}>${esc2(label)}</option>`).join("")}</select></label><p class="cp-muted">${targetData ? "Target selected \xB7 V1 armor, Parry and damage rules" : "Select a visible target to attack."}</p></div><div class="cp-card"><div class="cp-section-title">Action</div><label>Attack bonus<input type="number" value="${Number(draft2.attackBonuses) || 0}" data-hud-attack-field="attackBonuses"></label><label>Attack penalty<input type="number" value="${Number(draft2.attackPenalties) || 0}" data-hud-attack-field="attackPenalties"></label><button type="button" data-action="perform-attack" ${!target ? "disabled" : ""}>Attack</button></div></div><p class="cp-muted" role="status">${esc2(tracker.lastRoll?.summary || "No rolls yet.")}</p></section>`;
+  return `<section class="od-hud cp-screen"><div class="cp-row"><div><span class="cp-section-title">Character</span><h3>${esc2(token.name || "Character")}</h3></div><span class="cp-pill">${Object.entries(tracker.body).filter(([k]) => !["Shield", "Special"].includes(k)).reduce((n2, [, p]) => n2 + p.current, 0)} CD</span><button type="button" data-action="${floating ? "close-character-hud" : "open-character-hud"}" class="secondary">${floating ? "Close HUD" : "Floating HUD"}</button></div><div class="od-hud-grid"><div class="cp-card"><div class="cp-section-title">Weapon & skill</div><label>Weapon<select data-hud-attack-field="weaponName">${weapons}</select></label><label>Skill<select data-hud-attack-field="skill">${skills}</select></label>${ammunition.replaceAll("data-attack-field=", "data-hud-attack-field=")}</div><div class="cp-card"><div class="cp-section-title">Target</div><div class="cp-row"><b>${esc2(target?.name || "No target selected")}</b><span data-target-distance class="od-target-distance"></span><span data-range-modifier="attack" class="od-range-readout cp-muted"></span><button type="button" data-action="pick-attack-target">Pick on map</button></div><label>Body zone<select data-hud-attack-field="targetPart">${parts.map(([key, label]) => `<option value="${esc2(key)}" ${key === draft2.targetPart ? "selected" : ""}>${esc2(label)}</option>`).join("")}</select></label><p class="cp-muted">${targetData ? "Target selected \xB7 V1 armor, Parry and damage rules" : "Select a visible target to attack."}</p></div><div class="cp-card"><div class="cp-section-title">Action</div><label>Attack bonus<input type="number" value="${Number(draft2.attackBonuses) || 0}" data-hud-attack-field="attackBonuses"></label><label>Attack penalty<input type="number" value="${Number(draft2.attackPenalties) || 0}" data-hud-attack-field="attackPenalties"></label><button type="button" data-action="perform-attack" ${!target ? "disabled" : ""}>Attack</button></div></div><p class="cp-muted" role="status">${esc2(tracker.lastRoll?.summary || "No rolls yet.")}</p></section>`;
 }
 
 // itemPool.js
@@ -7160,7 +7160,7 @@ function showItemPool({ getCatalog, character, onGive, onDelete, onExport, onImp
     for (const details2 of list.querySelectorAll("details[data-pool-category]")) expanded.set(details2.dataset.poolCategory, details2.open);
     const row = (e) => {
       const b = e.blueprint, v = b.values;
-      return '<article class="cp-card cp-row"><b>' + esc2(v.name) + '</b><span class="cp-pill">' + esc2(v.kind) + '</span><span class="cp-muted">' + esc2([v.armor ? "Armor " + v.armor : "", v.criticalMax ? "Durability " + v.criticalMax : "", v.capacity ? "Capacity " + v.capacity : "", v.damage ? "DMG " + v.damage : "", v.useSkill ? "Use: " + v.useSkill : ""].filter(Boolean).join(" \xB7 ")) + "</span>" + descriptionButton(v.name, v.description) + '<button type="button" data-pool-give="' + esc2(e.id) + '" ' + (busy ? "disabled" : "") + '>Give item</button><button type="button" data-pool-delete="' + esc2(e.id) + '" class="danger" aria-label="Remove definition from pool" ' + (busy ? "disabled" : "") + ">\xD7</button></article>";
+      return '<article class="cp-card cp-row"><b>' + esc2(v.name) + '</b><span class="cp-pill">' + esc2(v.kind) + '</span><span class="cp-muted">' + esc2([v.armor ? "Armor " + v.armor : "", v.criticalMax ? "CD " + v.criticalMax : "", v.capacity ? "Capacity " + v.capacity : "", v.damage ? "DMG " + v.damage : "", v.useSkill ? "Use: " + v.useSkill : ""].filter(Boolean).join(" \xB7 ")) + "</span>" + descriptionButton(v.name, v.description) + '<button type="button" data-pool-give="' + esc2(e.id) + '" ' + (busy ? "disabled" : "") + '>Give item</button><button type="button" data-pool-delete="' + esc2(e.id) + '" class="danger" aria-label="Remove definition from pool" ' + (busy ? "disabled" : "") + ">\xD7</button></article>";
     };
     const rows3 = (entries) => groupNamedItems(entries, (e) => ({ ...e.blueprint.values, kind: e.blueprint.type === "item" ? e.blueprint.values.kind : e.id })).map((group) => group.length === 1 ? row(group[0]) : '<details class="cp-card od-named-group"><summary>' + esc2(group[0].blueprint.values.name) + " \xB7 " + group.length + " variants</summary>" + group.map(row).join("") + "</details>").join("");
     if (search) {
@@ -7244,7 +7244,8 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     const on = values.electronic ?? (kind === "implant" || kind === "weapon"), protection = values.empProtection ?? (kind === "weapon" ? 10 : kind === "implant" ? -10 : 0);
     return '<div class="od-emp-row"><label class="od-check"><input name="electronic" type="checkbox" ' + (on ? "checked" : "") + '>Electronic: affected by EMP</label><label class="od-emp-protection" ' + (on ? "" : "hidden") + '>EMP protection<input name="empProtection" type="number" min="-99" max="999" step="1" value="' + esc2(protection) + '"></label></div>';
   };
-  const hpFields = () => field("hp", "Critical durability", values.hp ?? 1, "number") + (existing.id ? field("hpDamage", "Critical damage taken", values.hpDamage ?? 0, "number") : "");
+  const cdNote = '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is burned out or destroyed. CD taken: critical damage already suffered (GM correction).</p>';
+  const hpFields = () => field("hp", "CD", values.hp ?? 1, "number") + (existing.id ? field("hpDamage", "CD taken", values.hpDamage ?? 0, "number") : "") + cdNote;
   const checkbox = (name, label, checked) => `<label class="od-check"><input name="${name}" type="checkbox" ${checked ? "checked" : ""}>${esc2(label)}</label>`;
   const values = { ...existing, kind: type, acceptsMagazines: existing.acceptsMagazines !== false };
   values.slots ?? (values.slots = [existing.slot || "any"]);
@@ -7361,9 +7362,9 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
       } else html += field("damage", "Damage", values.damage ?? 0, "number");
     }
     if (["armor", "shield", "implant"].includes(kind)) {
-      html += field("armor", "Armor", values.armor ?? 0, "number") + field("criticalMax", kind === "implant" ? "Body part critical durability bonus" : "Critical durability", values.criticalMax ?? 1, "number") + (kind === "implant" ? "" : field("criticalDamage", "Critical damage taken", values.criticalDamage ?? 0, "number")) + '<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots \xB7 choose allowed parts</legend>' + [["any", "Any part"], ...parts, ...values.slots.filter((key) => key !== "any" && !parts.some(([k]) => k === key)).map((key) => [key, key])].map(([key, label]) => checkbox("equipmentSlot", label, values.slots.includes(key)).replace('name="equipmentSlot"', 'name="equipmentSlot" value="' + esc2(key) + '"')).join("") + "</fieldset>";
+      html += field("armor", "Armor", values.armor ?? 0, "number") + field("criticalMax", kind === "implant" ? "Body part CD bonus" : "CD", values.criticalMax ?? 1, "number") + (kind === "implant" ? "" : field("criticalDamage", "CD taken", values.criticalDamage ?? 0, "number")) + '<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots \xB7 choose allowed parts</legend>' + [["any", "Any part"], ...parts, ...values.slots.filter((key) => key !== "any" && !parts.some(([k]) => k === key)).map((key) => [key, key])].map(([key, label]) => checkbox("equipmentSlot", label, values.slots.includes(key)).replace('name="equipmentSlot"', 'name="equipmentSlot" value="' + esc2(key) + '"')).join("") + "</fieldset>";
       html += emp(kind);
-      if (kind === "implant") html += '<p class="cp-muted">Adds to the critical durability of the body part it is installed in (its maximum). Equipping does not heal wounds.</p>';
+      html += kind === "implant" ? '<p class="cp-muted">Body part CD bonus: adds to the critical durability (CD) of the body part it is installed in. Equipping does not heal wounds.</p>' : '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is destroyed.</p>';
       if (kind === "implant") html += hpFields();
       if (kind === "implant") html += checkbox("playerRemovable", "Player may equip / remove this implant", values.playerRemovable) + bonusEditor(values.bonuses, true, false) + `<fieldset><legend>Granted abilities \xB7 available only while equipped</legend><div data-abilities>${(values.abilities || []).map(abilityRow).join("")}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
     }
@@ -8107,7 +8108,7 @@ function installCharacterTools(host) {
       const targets = host.getTokens().filter((t) => getRole() === "GM" || t.visible !== false);
       const partsFor = (target2) => Object.entries(host.tracker(target2).body).filter(([, p]) => getRole() === "GM" || !p.hidden).map(([k, p]) => [k, p.label || k]);
       const fields = [{ name: "target", label: "Target", value: "", options: [["", "Self"], ...targets.filter((t) => t.id !== tokenId).map((t) => [t.id, t.name || t.id])] }];
-      const repairOptions = (target2) => host.tracker(target2).odyssey.inventory.items.filter((i) => ["armor", "shield"].includes(i.kind) && i.quantity > 0 && i.criticalDamage > 0 && (getRole() === "GM" || !i.equippedPart || !host.tracker(target2).body[i.equippedPart]?.hidden)).map((i) => [i.id, i.name + " \xB7 durability " + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + (i.equippedPart ? " \xB7 equipped" : " \xB7 inventory")]);
+      const repairOptions = (target2) => host.tracker(target2).odyssey.inventory.items.filter((i) => ["armor", "shield"].includes(i.kind) && i.quantity > 0 && i.criticalDamage > 0 && (getRole() === "GM" || !i.equippedPart || !host.tracker(target2).body[i.equippedPart]?.hidden)).map((i) => [i.id, i.name + " \xB7 CD " + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + (i.equippedPart ? " \xB7 equipped" : " \xB7 inventory")]);
       if (item.subtype === "repairkit") fields.push({ name: "gear", label: "Armor in inventory", options: [["", "Choose damaged armor"], ...repairOptions(token)] });
       else if (item.subtype !== "stim") fields.push({ name: "part", label: "Body part", options: partsFor(token) });
       const value = await formDialog("Use " + item.name, fields, { submitLabel: "Use item", onChange: (form, event) => {
@@ -9029,7 +9030,7 @@ function formatAttackDebug({
   ];
   if (specialActive) {
     damageRows.push(["Special Armor", specialArmor]);
-    damageRows.push(["Special HP", formatStateTransition(specialBeforeHp, specialAfterHp)]);
+    damageRows.push(["Special CD", formatStateTransition(specialBeforeHp, specialAfterHp)]);
   }
   damageRows.push(
     ["Outcome", formatAttackOutcomeLabel(result.outcome)],
@@ -10380,7 +10381,7 @@ function renderSelectedToken() {
       <div class="summary-strip">
         ${canViewBodyHpSummary(token) ? `
               <div class="stat-chip">
-                <span class="chip-label">Body HP</span>
+                <span class="chip-label" title="Critical durability">Body CD</span>
                 <span class="chip-value">${totals.current}/${totals.max}</span>
               </div>
             ` : ""}
@@ -10417,7 +10418,7 @@ function renderSelectedToken() {
                 </div>
                 <div class="body-table-wrap">
                   <table class="body-table body-table-compact">
-                    <thead><tr><th>Part</th><th>HP</th><th>Max</th><th>Armor</th><th>Position</th><th>Other</th></tr></thead>
+                    <thead><tr><th>Part</th><th title="Critical durability">CD</th><th>Max</th><th>Armor</th><th>Position</th><th>Other</th></tr></thead>
                     <tbody>${[SPECIAL_PART_NAME, ...getBodyPartNames(data)].map((partName) => {
       const part = data.body[partName];
       const fixedPart = partName === "Torso" || partName === SPECIAL_PART_NAME;
@@ -10438,7 +10439,7 @@ function renderSelectedToken() {
                 ${bodyPartAddOpen ? `<div class="body-part-add">
                   <label class="field-stack"><span class="field-label">Part</span><input type="text" maxlength="40" data-body-field="new-name" placeholder="Extra arm" ${bodyFieldDisabled}></label>
                   <label class="field-stack"><span class="field-label">Position</span><select data-body-field="new-slot" ${bodyFieldDisabled}>${BODY_PART_SLOTS.map((slot) => `<option value="${slot}" ${slot === "other" ? "selected" : ""}>${BODY_PART_SLOT_LABELS[slot]}</option>`).join("")}</select></label>
-                  <label class="field-stack"><span class="field-label">HP</span><input type="text" inputmode="numeric" maxlength="3" min="0" max="999" value="1" data-body-field="new-max" ${bodyFieldDisabled}></label>
+                  <label class="field-stack"><span class="field-label" title="Critical durability">CD</span><input type="text" inputmode="numeric" maxlength="3" min="0" max="999" value="1" data-body-field="new-max" ${bodyFieldDisabled}></label>
                   <label class="field-stack"><span class="field-label">Armor</span><input type="text" inputmode="numeric" maxlength="3" min="0" max="999" value="0" data-body-field="new-armor" ${bodyFieldDisabled}></label>
                   <label class="field-stack"><span class="field-label">Other Penalty</span><input type="text" inputmode="numeric" maxlength="3" min="0" max="999" value="0" data-body-field="new-attack-penalty" ${bodyFieldDisabled}></label>
                   <label class="check-label body-part-visible" title="Visible to players"><input type="checkbox" data-body-field="new-visible" ${bodyFieldDisabled}><span></span></label>
@@ -11758,7 +11759,7 @@ function applyGrenadeBlast(data, item, factor, damageBoost = 1) {
   return info;
 }
 var bonusLine = (b) => [...Object.entries(b?.attributes || {}), ...Object.entries(b?.skills || {})].map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(", ");
-var woundState = (s) => `HP ${s.current}/${s.max} \xB7 minor ${s.minor} \xB7 serious ${s.serious}`;
+var woundState = (s) => `CD ${s.current}/${s.max} \xB7 minor ${s.minor} \xB7 serious ${s.serious}`;
 function grenadeTargetSummary(hit, info) {
   const parts = [];
   if (info.damage?.missing) parts.push("no Torso");
@@ -11800,14 +11801,14 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits, wall
       `${Math.round(info.factor * 100)}%`,
       d?.missing ? "no Torso" : d ? `armor ${d.baseArmor} - AP ${d.penetration} = ${d.armor}; damage ${d.base} x ${Math.round(info.factor * 100)}%${info.damageBoost > 1 ? ` x${info.damageBoost} (critical success)` : ""} = ${d.scaled}; margin ${d.diff}` : "no damage",
       d?.missing ? "-" : d ? `${d.label} Applied: ${d.applied}` : "-",
-      d?.missing ? "-" : d ? `${woundState(d.before)} -> ${woundState(d.after)}${d.specialBefore != null ? `; special HP ${d.specialBefore} -> ${d.specialAfter}` : ""}` : "-",
+      d?.missing ? "-" : d ? `${woundState(d.before)} -> ${woundState(d.after)}${d.specialBefore != null ? `; special CD ${d.specialBefore} -> ${d.specialAfter}` : ""}` : "-",
       info.effect?.bonuses ? `${bonusLine(info.effect.bonuses)}${info.effect.duration ? " \xB7 " + info.effect.duration : ""}` : info.effect?.skipped || "-"
     ]];
   });
   const targets = hits.length ? formatTextTable(["Target", "Distance", "Share", "Calculation", "Damage", "Torso", "Effect"], targetRows) : "Nobody is in the blast.";
   let empTable = "";
   if (item.empStrength > 0 && hits.length) {
-    const label = (r) => `${r.outcome === "burned" ? "burned out" : r.outcome}${r.critical === "success" ? " (critical resist)" : r.critical === "failure" ? " (critical failure)" : ""}${r.outcome !== "resisted" ? `; lost by ${r.margin}${r.crits ? ` = ${r.crits} crit${r.crits > 1 ? "s" : ""}` : ""}` : ""}${r.hpMax ? `; durability ${r.hpLeft}/${r.hpMax}${r.hpLost ? ` (-${r.hpLost})` : ""}` : ""}${r.before && r.before !== r.after ? ` (was ${r.before})` : r.before && r.outcome === "resisted" ? ` (already ${r.before})` : ""}`;
+    const label = (r) => `${r.outcome === "burned" ? "burned out" : r.outcome}${r.critical === "success" ? " (critical resist)" : r.critical === "failure" ? " (critical failure)" : ""}${r.outcome !== "resisted" ? `; lost by ${r.margin}${r.crits ? ` = ${r.crits} crit${r.crits > 1 ? "s" : ""}` : ""}` : ""}${r.hpMax ? `; CD ${r.hpLeft}/${r.hpMax}${r.hpLost ? ` (-${r.hpLost})` : ""}` : ""}${r.before && r.before !== r.after ? ` (was ${r.before})` : r.before && r.outcome === "resisted" ? ` (already ${r.before})` : ""}`;
     const rows3 = hits.flatMap(({ hit, info }) => (info.emp || []).map((r) => [hit.name, r.name, `${r.protectionRoll} + ${r.protection} + ${r.shield} = ${r.protectionTotal}`, `${r.pulseRoll} + ${Math.round(item.empStrength * info.factor)} = ${r.pulseTotal}`, label(r)]));
     empTable = rows3.length ? "\n\n" + formatTextTable(["Target", "Module", "Protection d100 + module + shielding", "Pulse d100 + strength x share", "Result"], rows3) : "\n\nEMP: no electronic modules in the blast.";
   }

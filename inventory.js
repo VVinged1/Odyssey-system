@@ -232,7 +232,7 @@ export function saveInventoryEntry(tracker,origin,values,id) {
   if(!['armor','shield','implant'].includes(kind)){row.armor=0;row.criticalMax=0;row.criticalDamage=0;}
   if(kind==='implant')row.criticalDamage=0;
   if(row.equippedPart&&row.quantity>1&&o.inventory.items.length>=1000)throw new Error('Inventory is full; cannot separate equipped and spare items.');
-  if(row.criticalDamage>row.criticalMax)throw new Error('Critical damage cannot exceed durability.');
+  if(row.criticalDamage>row.criticalMax)throw new Error('Critical damage cannot exceed critical durability.');
   if(same?.equippedPart&&!equipmentFits(row,same.equippedPart,tracker.body[same.equippedPart]))throw new Error('Unequip before changing the equipment slot.');
   if(same)Object.assign(same,row);else{if(o.inventory.items.length>=1000)throw new Error('Inventory limit is 1000 items.');o.inventory.items.push(row);}o.inventory=normalizeInventory(o.inventory,o.weapons.ranged,id,o.skillLabels);reconcileEquipment(tracker);
 }

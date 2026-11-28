@@ -9,7 +9,8 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
   // EMP: a compact row, the protection field only exists while "Electronic" is ticked. Weapons and implants are electronic by default.
   const emp=kind=>{const on=values.electronic??(kind==='implant'||kind==='weapon'),protection=values.empProtection??(kind==='weapon'?10:kind==='implant'?-10:0);return '<div class="od-emp-row"><label class="od-check"><input name="electronic" type="checkbox" '+(on?'checked':'')+'>Electronic: affected by EMP</label><label class="od-emp-protection" '+(on?'':'hidden')+'>EMP protection<input name="empProtection" type="number" min="-99" max="999" step="1" value="'+esc(protection)+'"></label></div>';};
   // Every item has its own critical durability (how many critical hits it can take), like armor and shields (their fields are criticalMax / criticalDamage).
-  const hpFields=()=>field('hp','Critical durability',values.hp??1,'number')+(existing.id?field('hpDamage','Critical damage taken',values.hpDamage??0,'number'):'');
+  const cdNote='<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is burned out or destroyed. CD taken: critical damage already suffered (GM correction).</p>';
+  const hpFields=()=>field('hp','CD',values.hp??1,'number')+(existing.id?field('hpDamage','CD taken',values.hpDamage??0,'number'):'')+cdNote;
   const checkbox=(name,label,checked)=>`<label class="od-check"><input name="${name}" type="checkbox" ${checked?'checked':''}>${esc(label)}</label>`;
   const values={...existing,kind:type,acceptsMagazines:existing.acceptsMagazines!==false};
   values.slots??=[existing.slot||'any'];
@@ -93,9 +94,9 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
       else html+=field('damage','Damage',values.damage??0,'number');
     }
     if(['armor','shield','implant'].includes(kind)) {
-      html+=field('armor','Armor',values.armor??0,'number')+field('criticalMax',kind==='implant'?'Body part critical durability bonus':'Critical durability',values.criticalMax??1,'number')+(kind==='implant'?'':field('criticalDamage','Critical damage taken',values.criticalDamage??0,'number'))+'<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots · choose allowed parts</legend>'+[['any','Any part'],...parts,...values.slots.filter(key=>key!=='any'&&!parts.some(([k])=>k===key)).map(key=>[key,key])].map(([key,label])=>checkbox('equipmentSlot',label,values.slots.includes(key)).replace('name="equipmentSlot"','name="equipmentSlot" value="'+esc(key)+'"')).join('')+'</fieldset>';
+      html+=field('armor','Armor',values.armor??0,'number')+field('criticalMax',kind==='implant'?'Body part CD bonus':'CD',values.criticalMax??1,'number')+(kind==='implant'?'':field('criticalDamage','CD taken',values.criticalDamage??0,'number'))+'<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots · choose allowed parts</legend>'+[['any','Any part'],...parts,...values.slots.filter(key=>key!=='any'&&!parts.some(([k])=>k===key)).map(key=>[key,key])].map(([key,label])=>checkbox('equipmentSlot',label,values.slots.includes(key)).replace('name="equipmentSlot"','name="equipmentSlot" value="'+esc(key)+'"')).join('')+'</fieldset>';
       html+=emp(kind);
-      if(kind==='implant')html+='<p class="cp-muted">Adds to the critical durability of the body part it is installed in (its maximum). Equipping does not heal wounds.</p>';
+      html+=kind==='implant'?'<p class="cp-muted">Body part CD bonus: adds to the critical durability (CD) of the body part it is installed in. Equipping does not heal wounds.</p>':'<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is destroyed.</p>';
       if(kind==='implant')html+=hpFields();
       if(kind==='implant')html+=checkbox('playerRemovable','Player may equip / remove this implant',values.playerRemovable)+bonusEditor(values.bonuses,true,false)+`<fieldset><legend>Granted abilities · available only while equipped</legend><div data-abilities>${(values.abilities||[]).map(abilityRow).join('')}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
     }

@@ -886,7 +886,7 @@ function formatAttackDebug({
 
   if (specialActive) {
     damageRows.push(["Special Armor", specialArmor]);
-    damageRows.push(["Special HP", formatStateTransition(specialBeforeHp, specialAfterHp)]);
+    damageRows.push(["Special CD", formatStateTransition(specialBeforeHp, specialAfterHp)]);
   }
 
   damageRows.push(
@@ -2336,7 +2336,7 @@ function legacyRenderSelectedToken() {
           canViewBodyHpSummary(token)
             ? `
               <div class="stat-chip">
-                <span class="chip-label">Body HP</span>
+                <span class="chip-label" title="Critical durability">Body CD</span>
                 <span class="chip-value">${totals.current}/${totals.max}</span>
               </div>
             `
@@ -2373,8 +2373,8 @@ function legacyRenderSelectedToken() {
               <thead>
                 <tr>
                   <th>Part</th>
-                  <th>Current HP</th>
-                  <th>Max HP</th>
+                  <th title="Critical durability">Current CD</th>
+                  <th title="Critical durability">Max CD</th>
                   <th>Armor</th>
                 </tr>
               </thead>
@@ -3407,7 +3407,7 @@ function renderSelectedToken() {
           canViewBodyHpSummary(token)
             ? `
               <div class="stat-chip">
-                <span class="chip-label">Body HP</span>
+                <span class="chip-label" title="Critical durability">Body CD</span>
                 <span class="chip-value">${totals.current}/${totals.max}</span>
               </div>
             `
@@ -3456,7 +3456,7 @@ function renderSelectedToken() {
                 </div>
                 <div class="body-table-wrap">
                   <table class="body-table body-table-compact">
-                    <thead><tr><th>Part</th><th>HP</th><th>Max</th><th>Armor</th><th>Position</th><th>Other</th></tr></thead>
+                    <thead><tr><th>Part</th><th title="Critical durability">CD</th><th>Max</th><th>Armor</th><th>Position</th><th>Other</th></tr></thead>
                     <tbody>${[SPECIAL_PART_NAME, ...getBodyPartNames(data)].map((partName) => {
                       const part = data.body[partName];
                       const fixedPart = partName === "Torso" || partName === SPECIAL_PART_NAME;
@@ -3476,7 +3476,7 @@ function renderSelectedToken() {
                 ${bodyPartAddOpen ? `<div class="body-part-add">
                   <label class="field-stack"><span class="field-label">Part</span><input type="text" maxlength="40" data-body-field="new-name" placeholder="Extra arm" ${bodyFieldDisabled}></label>
                   <label class="field-stack"><span class="field-label">Position</span><select data-body-field="new-slot" ${bodyFieldDisabled}>${BODY_PART_SLOTS.map((slot) => `<option value="${slot}" ${slot === "other" ? "selected" : ""}>${BODY_PART_SLOT_LABELS[slot]}</option>`).join("")}</select></label>
-                  <label class="field-stack"><span class="field-label">HP</span><input type="text" inputmode="numeric" maxlength="3" min="0" max="999" value="1" data-body-field="new-max" ${bodyFieldDisabled}></label>
+                  <label class="field-stack"><span class="field-label" title="Critical durability">CD</span><input type="text" inputmode="numeric" maxlength="3" min="0" max="999" value="1" data-body-field="new-max" ${bodyFieldDisabled}></label>
                   <label class="field-stack"><span class="field-label">Armor</span><input type="text" inputmode="numeric" maxlength="3" min="0" max="999" value="0" data-body-field="new-armor" ${bodyFieldDisabled}></label>
                   <label class="field-stack"><span class="field-label">Other Penalty</span><input type="text" inputmode="numeric" maxlength="3" min="0" max="999" value="0" data-body-field="new-attack-penalty" ${bodyFieldDisabled}></label>
                   <label class="check-label body-part-visible" title="Visible to players"><input type="checkbox" data-body-field="new-visible" ${bodyFieldDisabled}><span></span></label>
@@ -4958,7 +4958,7 @@ function applyGrenadeBlast(data, item, factor, damageBoost = 1) {
   return info;
 }
 const bonusLine = (b) => [...Object.entries(b?.attributes || {}), ...Object.entries(b?.skills || {})].map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(", ");
-const woundState = (s) => `HP ${s.current}/${s.max} · minor ${s.minor} · serious ${s.serious}`;
+const woundState = (s) => `CD ${s.current}/${s.max} · minor ${s.minor} · serious ${s.serious}`;
 // One-line summary of what happened to a single target.
 function grenadeTargetSummary(hit, info) {
   const parts = [];
@@ -4997,13 +4997,13 @@ function formatGrenadeDebug({ actorName, item, prep, key, overridden, hits, wall
     return [[hit.name, `${hit.meters} m`, `${Math.round(info.factor * 100)}%`,
       d?.missing ? "no Torso" : d ? `armor ${d.baseArmor} - AP ${d.penetration} = ${d.armor}; damage ${d.base} x ${Math.round(info.factor * 100)}%${info.damageBoost > 1 ? ` x${info.damageBoost} (critical success)` : ""} = ${d.scaled}; margin ${d.diff}` : "no damage",
       d?.missing ? "-" : d ? `${d.label} Applied: ${d.applied}` : "-",
-      d?.missing ? "-" : d ? `${woundState(d.before)} -> ${woundState(d.after)}${d.specialBefore != null ? `; special HP ${d.specialBefore} -> ${d.specialAfter}` : ""}` : "-",
+      d?.missing ? "-" : d ? `${woundState(d.before)} -> ${woundState(d.after)}${d.specialBefore != null ? `; special CD ${d.specialBefore} -> ${d.specialAfter}` : ""}` : "-",
       info.effect?.bonuses ? `${bonusLine(info.effect.bonuses)}${info.effect.duration ? " · " + info.effect.duration : ""}` : info.effect?.skipped || "-"]];
   });
   const targets = hits.length ? formatTextTable(["Target", "Distance", "Share", "Calculation", "Damage", "Torso", "Effect"], targetRows) : "Nobody is in the blast.";
   let empTable = "";
   if (item.empStrength > 0 && hits.length) {
-    const label = (r) => `${r.outcome === "burned" ? "burned out" : r.outcome}${r.critical === "success" ? " (critical resist)" : r.critical === "failure" ? " (critical failure)" : ""}${r.outcome !== "resisted" ? `; lost by ${r.margin}${r.crits ? ` = ${r.crits} crit${r.crits > 1 ? "s" : ""}` : ""}` : ""}${r.hpMax ? `; durability ${r.hpLeft}/${r.hpMax}${r.hpLost ? ` (-${r.hpLost})` : ""}` : ""}${r.before && r.before !== r.after ? ` (was ${r.before})` : r.before && r.outcome === "resisted" ? ` (already ${r.before})` : ""}`;
+    const label = (r) => `${r.outcome === "burned" ? "burned out" : r.outcome}${r.critical === "success" ? " (critical resist)" : r.critical === "failure" ? " (critical failure)" : ""}${r.outcome !== "resisted" ? `; lost by ${r.margin}${r.crits ? ` = ${r.crits} crit${r.crits > 1 ? "s" : ""}` : ""}` : ""}${r.hpMax ? `; CD ${r.hpLeft}/${r.hpMax}${r.hpLost ? ` (-${r.hpLost})` : ""}` : ""}${r.before && r.before !== r.after ? ` (was ${r.before})` : r.before && r.outcome === "resisted" ? ` (already ${r.before})` : ""}`;
     const rows = hits.flatMap(({ hit, info }) => (info.emp || []).map((r) => [hit.name, r.name, `${r.protectionRoll} + ${r.protection} + ${r.shield} = ${r.protectionTotal}`, `${r.pulseRoll} + ${Math.round(item.empStrength * info.factor)} = ${r.pulseTotal}`, label(r)]));
     empTable = rows.length ? "\n\n" + formatTextTable(["Target", "Module", "Protection d100 + module + shielding", "Pulse d100 + strength x share", "Result"], rows) : "\n\nEMP: no electronic modules in the blast.";
   }

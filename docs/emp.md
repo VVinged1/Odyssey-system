@@ -5,9 +5,9 @@ An **EMP grenade** is a grenade (see `grenades.md`) with **EMP strength** above 
 ## Modules and defaults
 Electronic modules are **worn** armor, shields and implants with **Electronic: affected by EMP** ticked, and **weapons** (melee and ranged) with the flag ticked. Items in the bag, magazines, ammunition and plain gear are never affected.
 
-Every item has its own **critical durability** (how many critical hits it can take, the same idea as the threshold of a body part or of armor) and each module its **EMP protection**. The protection field in the editor only appears while Electronic is ticked.
+Every item has its own **critical durability** (**CD**: how many critical hits it can take, the same idea as the threshold of a body part or of armor) and each module its **EMP protection**. The protection field in the editor only appears while Electronic is ticked.
 
-| | Electronic | EMP protection | Critical durability |
+| | Electronic | EMP protection | CD (critical durability) |
 | --- | --- | --- | --- |
 | Weapon | on | 10 | 1 |
 | Implant / prosthesis | on | -10 | 1 |
@@ -32,11 +32,11 @@ New items get these values; everything saved earlier is migrated once (`empVersi
 ## What offline / burned means
 - The module gives **no bonuses and no abilities** (items' bonuses, implant skills, attack and bonus abilities, effects created by its abilities). The armor value of plates and the body-part bonus of implants stay (they are physical) unless the plate is destroyed.
 - A weapon cannot be used for an attack: "Rifle is offline/burned out (EMP). The GM can restore it."
-- The card shows ⚡ EMP *protection*, **Durability left/max** and an **Offline · note** / **Burned out** pill to everyone. The GM gets **Restore system** (offline modules: back online, damage stays as it is) and **Repair system** (burned out or damaged: online again with all critical damage repaired; for armor all its durability). The duration is only a note, nothing expires by itself. The editor has the field "Critical damage taken" for GM corrections.
+- The card shows ⚡ EMP *protection*, **CD left/max** and an **Offline · note** / **Burned out** pill to everyone. The GM gets **Restore system** (offline modules: back online, damage stays as it is) and **Repair system** (burned out or damaged: online again with all critical damage repaired; for armor all its durability). The duration is only a note, nothing expires by itself. The editor has the field "CD taken" (critical damage already suffered) for GM corrections.
 - Templates keep the flags, protection, durability and shielding, but reset offline/burned and critical damage taken. Pool definitions carry flags, protection, durability and strength, never the state.
 
 ## Log
-The grenade entry gets a table per module: target, module, `d100 + protection + shielding = total`, `d100 + strength × share = total`, result (with critical marks, "lost by N = k crits", durability left and "was offline"). The target's own history gets "EMP: Cyber arm offline, Rifle resisted". Vehicles are ordinary tokens: their modules work the same way.
+The grenade entry gets a table per module: target, module, `d100 + protection + shielding = total`, `d100 + strength × share = total`, result (with critical marks, "lost by N = k crits", CD left and "was offline"). The target's own history gets "EMP: Cyber arm offline, Rifle resisted". Vehicles are ordinary tokens: their modules work the same way.
 
 ## Not done yet
 Other damage types (fire, acid, cryo, shock) and per-round effects; protection from other types; automatic expiry of the duration; EMP damage to the body of non-electronic targets (there is none).

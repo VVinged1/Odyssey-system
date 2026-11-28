@@ -65,7 +65,7 @@ try{
  s=await state();assert.equal(s.quantity,6);assert.equal(s.local,0);assert.equal(s.effects.length,1);assert.equal(s.effects[0].bonuses.attributes.Perception,-4);assert.equal(s.effects[0].duration,'3 rounds');
  // The public log carries the whole throw: rolls, distance, zones, armor maths, wound changes and the effect.
  const entry=(await log()).find(e=>/throws Frag grenade/.test(e.title));assert.ok(entry,'throw is logged');
- for(const part of ['Odyssey Ranger','Distance to aim','Check','Blast radius','1.5 m','Damage / penetration','40 / 0','Perception -4 · 3 rounds','Training Target','0 m','100%','armor 6 - AP 0 = 6','damage 40 x 100% = 40','margin 34','HP 3/3 · minor 0 · serious 0 -> HP 2/3','Critical damage: 1 Crit'])assert.ok(entry.body.includes(part),'log has: '+part+'\n'+entry.body);
+ for(const part of ['Odyssey Ranger','Distance to aim','Check','Blast radius','1.5 m','Damage / penetration','40 / 0','Perception -4 · 3 rounds','Training Target','0 m','100%','armor 6 - AP 0 = 6','damage 40 x 100% = 40','margin 34','CD 3/3 · minor 0 · serious 0 -> CD 2/3','Critical damage: 1 Crit'])assert.ok(entry.body.includes(part),'log has: '+part+'\n'+entry.body);
  assert.match(await page.evaluate(()=>window.odysseyTest.data('enemy').history[0].summary),/^Frag grenade: Training Target \(0 m · 100%\)/);
  // GM override: dud explodes nothing but still spends the grenade; nobody gets an avoid option any more.
  await throwAt(300,100);await page.locator('dialog.od-grenade-dialog[open]').waitFor();await page.locator('dialog [name="option"]').selectOption('dud');assert.equal(await page.locator('dialog .od-hit').count(),0);await page.locator('dialog button[type="submit"]').click();

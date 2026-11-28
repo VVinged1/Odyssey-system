@@ -533,6 +533,8 @@ function iconFor(text2) {
   if (/description/i.test(text2)) return "info";
   if (/throw/i.test(text2)) return "target";
   if (/^scan|zone/i.test(text2)) return "target";
+  if (/^new turn/i.test(text2)) return "play";
+  if (/undo/i.test(text2)) return "refresh";
   if (/^restore/i.test(text2)) return "refresh";
   if (/^copy/i.test(text2)) return "copy";
   if (/detonate/i.test(text2)) return "attack";
@@ -596,8 +598,8 @@ function normalizeBonuses(raw) {
   const clean = (rows2, attributes = false) => Object.fromEntries(Object.entries(rows2 || {}).filter(([k, v]) => k.length <= 80 && !["__proto__", "constructor", "prototype"].includes(k) && (!attributes || ATTRIBUTES.includes(k)) && n(v)).slice(0, 80).map(([k, v]) => [k, n(v)]));
   const rangeReduction = normalizeRangeReduction(raw?.rangeReduction);
   const skillCategories = Object.fromEntries(Object.keys(clean(raw?.skills)).filter((k) => ["combat", "applied"].includes(raw?.skillCategories?.[k])).map((k) => [k, raw.skillCategories[k]]));
-  const accuracy = Math.max(-999, Math.min(999, Math.trunc(Number(raw?.accuracy) || 0)));
-  return { attributes: clean(raw?.attributes, true), skills: clean(raw?.skills), ...accuracy ? { accuracy } : {}, ...Object.keys(skillCategories).length ? { skillCategories } : {}, ...Object.keys(rangeReduction).length ? { rangeReduction } : {} };
+  const accuracy = Math.max(-999, Math.min(999, Math.trunc(Number(raw?.accuracy) || 0))), movement = Math.max(-99, Math.min(99, Math.round((Number(raw?.movement) || 0) * 2) / 2));
+  return { attributes: clean(raw?.attributes, true), skills: clean(raw?.skills), ...accuracy ? { accuracy } : {}, ...movement ? { movement } : {}, ...Object.keys(skillCategories).length ? { skillCategories } : {}, ...Object.keys(rangeReduction).length ? { rangeReduction } : {} };
 }
 function normalizeEffects(raw) {
   const seen = /* @__PURE__ */ new Set();
@@ -682,12 +684,13 @@ function effectiveOdyssey(base) {
     const penalties = armor.key === "light_armor" ? { Agility: -1, Endurance: -1 } : armor.key === "medium_armor" ? { Agility: -2, Endurance: -2, Strength: -2 } : { Agility: -4, Endurance: -5, Strength: -4 };
     rows2.push({ id: "armor-penalty", name: `${armor.name} \xB7 untrained (${armor.total})`, bonuses: { attributes: penalties, skills: {} }, passive: true });
   }
-  o.modifiers = { attributes: {}, skills: skillMods, accuracy: 0 };
+  o.modifiers = { attributes: {}, skills: skillMods, accuracy: 0, movement: 0 };
   for (const row of rows2) for (const [k, v] of Object.entries(row.bonuses?.attributes || {})) o.modifiers.attributes[k] = (o.modifiers.attributes[k] || 0) + v;
+  o.modifiers.movement = rows2.reduce((sum, row) => sum + (Number(row.bonuses?.movement) || 0), 0);
   o.modifiers.accuracy = rows2.reduce((sum, row) => sum + (Number(row.bonuses?.accuracy) || 0), 0);
   for (const k of ATTRIBUTES) o.attributes[k] = Math.max(0, (base.attributes[k] || 0) + (o.modifiers.attributes[k] || 0));
   o.rangeReduction = Object.fromEntries(RANGE_BANDS.map(([key]) => [key, rows2.reduce((sum, row) => sum + (normalizeRangeReduction(row.bonuses?.rangeReduction)[key] || 0), 0)]));
-  o.effectRows = rows2.filter((r) => Object.keys(r.bonuses?.attributes || {}).length || Number(r.bonuses?.accuracy) || Object.keys(r.bonuses?.skills || {}).length || Object.keys(r.bonuses?.rangeReduction || {}).length);
+  o.effectRows = rows2.filter((r) => Object.keys(r.bonuses?.attributes || {}).length || Number(r.bonuses?.accuracy) || Number(r.bonuses?.movement) || Object.keys(r.bonuses?.skills || {}).length || Object.keys(r.bonuses?.rangeReduction || {}).length);
   o.armorSummary = { ...armor, trained };
   return o;
 }
@@ -891,6 +894,14 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
 
 // ui/characterView.js
 var esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+// movement.js
+var round1 = (n2) => Math.round((Number(n2) || 0) * 10) / 10;
+var point = (p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)) ? { x: Number(p.x), y: Number(p.y) } : null;
+function normalizeMovement(raw) {
+  const moves = (Array.isArray(raw?.moves) ? raw.moves : []).map((m) => ({ from: point(m?.from), to: point(m?.to), meters: Math.max(0, Math.min(9999, round1(m?.meters))) })).filter((m) => m.from && m.to).slice(-20);
+  return { spent: Math.max(0, Math.min(9999, round1(raw?.spent))), last: point(raw?.last), moves };
+}
 
 // node_modules/@owlbear-rodeo/sdk/lib/api/PlayerApi.js
 var __awaiter = function(thisArg, _arguments, P, generator) {
@@ -1116,15 +1127,15 @@ var ViewportApi = class {
       return height;
     });
   }
-  transformPoint(point) {
+  transformPoint(point2) {
     return __awaiter2(this, void 0, void 0, function* () {
-      const { point: transformed } = yield this.messageBus.sendAsync("OBR_VIEWPORT_TRANSFORM_POINT", { point });
+      const { point: transformed } = yield this.messageBus.sendAsync("OBR_VIEWPORT_TRANSFORM_POINT", { point: point2 });
       return transformed;
     });
   }
-  inverseTransformPoint(point) {
+  inverseTransformPoint(point2) {
     return __awaiter2(this, void 0, void 0, function* () {
-      const { point: transformed } = yield this.messageBus.sendAsync("OBR_VIEWPORT_INVERSE_TRANSFORM_POINT", { point });
+      const { point: transformed } = yield this.messageBus.sendAsync("OBR_VIEWPORT_INVERSE_TRANSFORM_POINT", { point: point2 });
       return transformed;
     });
   }
@@ -4341,6 +4352,7 @@ var DEFAULT_TRACKER_DATA = {
     preferences: { parryMode: "off" },
     empShield: 0,
     empVersion: 2,
+    movement: { spent: 0, last: null, moves: [] },
     ammunition: [],
     weapons: {
       melee: [],
@@ -4545,6 +4557,7 @@ function sanitizeOdysseyData(raw) {
   const inventoryRaw = migrateEmp && Array.isArray(raw.inventory?.items) ? { ...raw.inventory, items: raw.inventory.items.map((i) => i && typeof i === "object" ? { ...i, ...i.kind === "implant" && !Number(i.empProtection) ? { empProtection: -10 } : {}, ...i.hp === void 0 ? { hp: 1 } : {} } : i) } : raw.inventory;
   next.inventory = normalizeInventory(inventoryRaw, next.weapons.ranged, "", next.skillLabels);
   next.effects = normalizeEffects(raw.effects);
+  next.movement = normalizeMovement(raw.movement);
   next.empShield = clamp(Math.trunc(Number(raw.empShield) || 0), -99, 999);
   if (raw.vehicle?.enabled) next.vehicle = { enabled: true, pilotTokenId: String(raw.vehicle.pilotTokenId || "").trim().slice(0, 120) };
   next.preferences = { parryMode: ["off", "1", "2", "3", "4", "5"].includes(raw.preferences?.parryMode) ? raw.preferences.parryMode : "off" };
@@ -4795,22 +4808,22 @@ function arcPoints(radius, startAngle, endAngle, segments = 18) {
   return points;
 }
 function buildAnnulusCommands(radiusOuter, radiusInner, offsetX = 0, offsetY = 0) {
-  const outer = arcPoints(radiusOuter, -180, 180, 36).map((point) => ({
-    x: point.x + offsetX,
-    y: point.y + offsetY
+  const outer = arcPoints(radiusOuter, -180, 180, 36).map((point2) => ({
+    x: point2.x + offsetX,
+    y: point2.y + offsetY
   }));
-  const inner = arcPoints(radiusInner, -180, 180, 36).map((point) => ({
-    x: point.x + offsetX,
-    y: point.y + offsetY
+  const inner = arcPoints(radiusInner, -180, 180, 36).map((point2) => ({
+    x: point2.x + offsetX,
+    y: point2.y + offsetY
   }));
   const commands = [[Command.MOVE, outer[0].x, outer[0].y]];
-  for (const point of outer.slice(1)) {
-    commands.push([Command.LINE, point.x, point.y]);
+  for (const point2 of outer.slice(1)) {
+    commands.push([Command.LINE, point2.x, point2.y]);
   }
   commands.push([Command.CLOSE]);
   commands.push([Command.MOVE, inner[0].x, inner[0].y]);
-  for (const point of inner) {
-    commands.push([Command.LINE, point.x, point.y]);
+  for (const point2 of inner) {
+    commands.push([Command.LINE, point2.x, point2.y]);
   }
   commands.push([Command.CLOSE]);
   return commands;
@@ -4822,11 +4835,11 @@ function buildSectorCommands(radiusOuter, radiusInner, centerAngle, spanAngle) {
   const outer = arcPoints(radiusOuter, startAngle, endAngle, segments);
   const inner = arcPoints(radiusInner, endAngle, startAngle, segments);
   const commands = [[Command.MOVE, outer[0].x, outer[0].y]];
-  for (const point of outer.slice(1)) {
-    commands.push([Command.LINE, point.x, point.y]);
+  for (const point2 of outer.slice(1)) {
+    commands.push([Command.LINE, point2.x, point2.y]);
   }
-  for (const point of inner) {
-    commands.push([Command.LINE, point.x, point.y]);
+  for (const point2 of inner) {
+    commands.push([Command.LINE, point2.x, point2.y]);
   }
   commands.push([Command.CLOSE]);
   return commands;

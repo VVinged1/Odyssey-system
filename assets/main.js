@@ -434,8 +434,8 @@ function normalizeBonuses(raw) {
   const clean = (rows3, attributes = false) => Object.fromEntries(Object.entries(rows3 || {}).filter(([k, v]) => k.length <= 80 && !["__proto__", "constructor", "prototype"].includes(k) && (!attributes || ATTRIBUTES.includes(k)) && n(v)).slice(0, 80).map(([k, v]) => [k, n(v)]));
   const rangeReduction = normalizeRangeReduction(raw?.rangeReduction);
   const skillCategories = Object.fromEntries(Object.keys(clean(raw?.skills)).filter((k) => ["combat", "applied"].includes(raw?.skillCategories?.[k])).map((k) => [k, raw.skillCategories[k]]));
-  const accuracy = Math.max(-999, Math.min(999, Math.trunc(Number(raw?.accuracy) || 0)));
-  return { attributes: clean(raw?.attributes, true), skills: clean(raw?.skills), ...accuracy ? { accuracy } : {}, ...Object.keys(skillCategories).length ? { skillCategories } : {}, ...Object.keys(rangeReduction).length ? { rangeReduction } : {} };
+  const accuracy = Math.max(-999, Math.min(999, Math.trunc(Number(raw?.accuracy) || 0))), movement = Math.max(-99, Math.min(99, Math.round((Number(raw?.movement) || 0) * 2) / 2));
+  return { attributes: clean(raw?.attributes, true), skills: clean(raw?.skills), ...accuracy ? { accuracy } : {}, ...movement ? { movement } : {}, ...Object.keys(skillCategories).length ? { skillCategories } : {}, ...Object.keys(rangeReduction).length ? { rangeReduction } : {} };
 }
 function normalizeEffects(raw) {
   const seen = /* @__PURE__ */ new Set();
@@ -524,12 +524,13 @@ function effectiveOdyssey(base) {
     const penalties = armor.key === "light_armor" ? { Agility: -1, Endurance: -1 } : armor.key === "medium_armor" ? { Agility: -2, Endurance: -2, Strength: -2 } : { Agility: -4, Endurance: -5, Strength: -4 };
     rows3.push({ id: "armor-penalty", name: `${armor.name} \xB7 untrained (${armor.total})`, bonuses: { attributes: penalties, skills: {} }, passive: true });
   }
-  o.modifiers = { attributes: {}, skills: skillMods, accuracy: 0 };
+  o.modifiers = { attributes: {}, skills: skillMods, accuracy: 0, movement: 0 };
   for (const row of rows3) for (const [k, v] of Object.entries(row.bonuses?.attributes || {})) o.modifiers.attributes[k] = (o.modifiers.attributes[k] || 0) + v;
+  o.modifiers.movement = rows3.reduce((sum, row) => sum + (Number(row.bonuses?.movement) || 0), 0);
   o.modifiers.accuracy = rows3.reduce((sum, row) => sum + (Number(row.bonuses?.accuracy) || 0), 0);
   for (const k of ATTRIBUTES) o.attributes[k] = Math.max(0, (base.attributes[k] || 0) + (o.modifiers.attributes[k] || 0));
   o.rangeReduction = Object.fromEntries(RANGE_BANDS.map(([key]) => [key, rows3.reduce((sum, row) => sum + (normalizeRangeReduction(row.bonuses?.rangeReduction)[key] || 0), 0)]));
-  o.effectRows = rows3.filter((r) => Object.keys(r.bonuses?.attributes || {}).length || Number(r.bonuses?.accuracy) || Object.keys(r.bonuses?.skills || {}).length || Object.keys(r.bonuses?.rangeReduction || {}).length);
+  o.effectRows = rows3.filter((r) => Object.keys(r.bonuses?.attributes || {}).length || Number(r.bonuses?.accuracy) || Number(r.bonuses?.movement) || Object.keys(r.bonuses?.skills || {}).length || Object.keys(r.bonuses?.rangeReduction || {}).length);
   o.armorSummary = { ...armor, trained };
   return o;
 }
@@ -801,6 +802,30 @@ function scanSceneWalls(items, segmentsOf = () => [], statsOf = () => null) {
   }
   return { text: lines.join("\n"), walls: walls.length, blocking: blocking.length, smoke: stats?.smoke ?? 0, segments, extensionKeys: [...keys.keys()] };
 }
+
+// movement.js
+var BASE_MOVEMENT = 10;
+var MOVE_JITTER_PX = 1;
+var round1 = (n2) => Math.round((Number(n2) || 0) * 10) / 10;
+var point = (p) => p && Number.isFinite(Number(p.x)) && Number.isFinite(Number(p.y)) ? { x: Number(p.x), y: Number(p.y) } : null;
+var movementBudget = (odyssey) => Math.max(0, BASE_MOVEMENT + Math.max(0, (Number(odyssey?.attributes?.Agility) || 0) - 10) + (Number(odyssey?.modifiers?.movement) || 0));
+function normalizeMovement(raw) {
+  const moves = (Array.isArray(raw?.moves) ? raw.moves : []).map((m) => ({ from: point(m?.from), to: point(m?.to), meters: Math.max(0, Math.min(9999, round1(m?.meters))) })).filter((m) => m.from && m.to).slice(-20);
+  return { spent: Math.max(0, Math.min(9999, round1(raw?.spent))), last: point(raw?.last), moves };
+}
+var remainingMovement = (budget, movement) => round1(budget - (movement?.spent || 0));
+function recordMove(movement, { from, to, meters }) {
+  const m = normalizeMovement(movement);
+  return normalizeMovement({ spent: m.spent + meters, last: to, moves: [...m.moves, { from, to, meters }] });
+}
+function undoMove(movement) {
+  const m = normalizeMovement(movement), move = m.moves.at(-1);
+  if (!move) return null;
+  return { move, movement: normalizeMovement({ spent: Math.max(0, m.spent - move.meters), last: move.from, moves: m.moves.slice(0, -1) }) };
+}
+var resetMovement = (movement) => normalizeMovement({ ...normalizeMovement(movement), spent: 0, moves: [] });
+var setSpent = (movement, value) => normalizeMovement({ ...normalizeMovement(movement), spent: Math.max(0, Number(value) || 0) });
+var crossedLimit = (budget, before, after) => before <= budget && after > budget;
 
 // emp.js
 var d100 = (rand) => Math.floor(rand() * 100) + 1;
@@ -1455,15 +1480,15 @@ var ViewportApi = class {
       return height;
     });
   }
-  transformPoint(point) {
+  transformPoint(point2) {
     return __awaiter2(this, void 0, void 0, function* () {
-      const { point: transformed } = yield this.messageBus.sendAsync("OBR_VIEWPORT_TRANSFORM_POINT", { point });
+      const { point: transformed } = yield this.messageBus.sendAsync("OBR_VIEWPORT_TRANSFORM_POINT", { point: point2 });
       return transformed;
     });
   }
-  inverseTransformPoint(point) {
+  inverseTransformPoint(point2) {
     return __awaiter2(this, void 0, void 0, function* () {
-      const { point: transformed } = yield this.messageBus.sendAsync("OBR_VIEWPORT_INVERSE_TRANSFORM_POINT", { point });
+      const { point: transformed } = yield this.messageBus.sendAsync("OBR_VIEWPORT_INVERSE_TRANSFORM_POINT", { point: point2 });
       return transformed;
     });
   }
@@ -4435,6 +4460,152 @@ var ImageBuilder = class extends GenericItemBuilder {
   }
 };
 
+// node_modules/@owlbear-rodeo/sdk/lib/builders/LabelBuilder.js
+var LabelBuilder = class extends GenericItemBuilder {
+  constructor(player) {
+    super(player);
+    this._text = {
+      richText: [
+        {
+          type: "paragraph",
+          children: [{ text: "" }]
+        }
+      ],
+      plainText: "",
+      style: {
+        padding: 8,
+        fontFamily: "Roboto",
+        fontSize: 16,
+        fontWeight: 400,
+        textAlign: "CENTER",
+        textAlignVertical: "MIDDLE",
+        fillColor: "white",
+        fillOpacity: 1,
+        strokeColor: "white",
+        strokeOpacity: 1,
+        strokeWidth: 0,
+        lineHeight: 1.5
+      },
+      type: "PLAIN",
+      width: "AUTO",
+      height: "AUTO"
+    };
+    this._style = {
+      backgroundColor: "#3D4051",
+      backgroundOpacity: 1,
+      cornerRadius: 8,
+      pointerDirection: "DOWN",
+      pointerWidth: 4,
+      pointerHeight: 4
+    };
+    this._item.layer = "TEXT";
+    this._item.name = "Label";
+  }
+  text(text2) {
+    this._text = text2;
+    return this.self();
+  }
+  width(width) {
+    this._text.width = width;
+    return this.self();
+  }
+  height(height) {
+    this._text.height = height;
+    return this.self();
+  }
+  plainText(plainText) {
+    this._text.plainText = plainText;
+    return this.self();
+  }
+  padding(padding) {
+    this._text.style.padding = padding;
+    return this.self();
+  }
+  fontFamily(fontFamily) {
+    this._text.style.fontFamily = fontFamily;
+    return this.self();
+  }
+  fontSize(fontSize) {
+    this._text.style.fontSize = fontSize;
+    return this.self();
+  }
+  fontWeight(fontWeight) {
+    this._text.style.fontWeight = fontWeight;
+    return this.self();
+  }
+  textAlign(textAlign) {
+    this._text.style.textAlign = textAlign;
+    return this.self();
+  }
+  textAlignVertical(textAlignVertical) {
+    this._text.style.textAlignVertical = textAlignVertical;
+    return this.self();
+  }
+  fillColor(fillColor) {
+    this._text.style.fillColor = fillColor;
+    return this.self();
+  }
+  fillOpacity(fillOpacity) {
+    this._text.style.fillOpacity = fillOpacity;
+    return this.self();
+  }
+  strokeColor(strokeColor) {
+    this._text.style.strokeColor = strokeColor;
+    return this.self();
+  }
+  strokeOpacity(strokeOpacity) {
+    this._text.style.strokeOpacity = strokeOpacity;
+    return this.self();
+  }
+  strokeWidth(strokeWidth) {
+    this._text.style.strokeWidth = strokeWidth;
+    return this.self();
+  }
+  lineHeight(lineHeight) {
+    this._text.style.lineHeight = lineHeight;
+    return this.self();
+  }
+  style(style) {
+    this._style = style;
+    return this.self();
+  }
+  backgroundColor(backgroundColor) {
+    this._style.backgroundColor = backgroundColor;
+    return this.self();
+  }
+  backgroundOpacity(backgroundOpacity) {
+    this._style.backgroundOpacity = backgroundOpacity;
+    return this.self();
+  }
+  cornerRadius(cornerRadius) {
+    this._style.cornerRadius = cornerRadius;
+    return this.self();
+  }
+  pointerWidth(pointerWidth) {
+    this._style.pointerWidth = pointerWidth;
+    return this.self();
+  }
+  pointerHeight(pointerHeight) {
+    this._style.pointerHeight = pointerHeight;
+    return this.self();
+  }
+  pointerDirection(pointerDirection) {
+    this._style.pointerDirection = pointerDirection;
+    return this.self();
+  }
+  maxViewScale(maxViewScale) {
+    this._style.maxViewScale = maxViewScale;
+    return this.self();
+  }
+  minViewScale(minViewScale) {
+    this._style.minViewScale = minViewScale;
+    return this.self();
+  }
+  build() {
+    return Object.assign(Object.assign({}, this._item), { type: "LABEL", text: this._text, style: this._style });
+  }
+};
+
 // node_modules/@owlbear-rodeo/sdk/lib/builders/RulerBuilder.js
 var RulerBuilder = class extends GenericItemBuilder {
   constructor(player) {
@@ -4933,6 +5104,9 @@ var OBR = {
 function buildImage(image, grid) {
   return new ImageBuilder(playerApi, image, grid);
 }
+function buildLabel() {
+  return new LabelBuilder(playerApi);
+}
 function buildRuler() {
   return new RulerBuilder(playerApi);
 }
@@ -5142,6 +5316,7 @@ var DEFAULT_TRACKER_DATA = {
     preferences: { parryMode: "off" },
     empShield: 0,
     empVersion: 2,
+    movement: { spent: 0, last: null, moves: [] },
     ammunition: [],
     weapons: {
       melee: [],
@@ -5346,6 +5521,7 @@ function sanitizeOdysseyData(raw) {
   const inventoryRaw = migrateEmp && Array.isArray(raw.inventory?.items) ? { ...raw.inventory, items: raw.inventory.items.map((i) => i && typeof i === "object" ? { ...i, ...i.kind === "implant" && !Number(i.empProtection) ? { empProtection: -10 } : {}, ...i.hp === void 0 ? { hp: 1 } : {} } : i) } : raw.inventory;
   next.inventory = normalizeInventory(inventoryRaw, next.weapons.ranged, "", next.skillLabels);
   next.effects = normalizeEffects(raw.effects);
+  next.movement = normalizeMovement(raw.movement);
   next.empShield = clamp(Math.trunc(Number(raw.empShield) || 0), -99, 999);
   if (raw.vehicle?.enabled) next.vehicle = { enabled: true, pilotTokenId: String(raw.vehicle.pilotTokenId || "").trim().slice(0, 120) };
   next.preferences = { parryMode: ["off", "1", "2", "3", "4", "5"].includes(raw.preferences?.parryMode) ? raw.preferences.parryMode : "off" };
@@ -5648,22 +5824,22 @@ function arcPoints(radius, startAngle, endAngle, segments = 18) {
   return points;
 }
 function buildAnnulusCommands(radiusOuter, radiusInner, offsetX = 0, offsetY = 0) {
-  const outer = arcPoints(radiusOuter, -180, 180, 36).map((point) => ({
-    x: point.x + offsetX,
-    y: point.y + offsetY
+  const outer = arcPoints(radiusOuter, -180, 180, 36).map((point2) => ({
+    x: point2.x + offsetX,
+    y: point2.y + offsetY
   }));
-  const inner = arcPoints(radiusInner, -180, 180, 36).map((point) => ({
-    x: point.x + offsetX,
-    y: point.y + offsetY
+  const inner = arcPoints(radiusInner, -180, 180, 36).map((point2) => ({
+    x: point2.x + offsetX,
+    y: point2.y + offsetY
   }));
   const commands = [[Command.MOVE, outer[0].x, outer[0].y]];
-  for (const point of outer.slice(1)) {
-    commands.push([Command.LINE, point.x, point.y]);
+  for (const point2 of outer.slice(1)) {
+    commands.push([Command.LINE, point2.x, point2.y]);
   }
   commands.push([Command.CLOSE]);
   commands.push([Command.MOVE, inner[0].x, inner[0].y]);
-  for (const point of inner) {
-    commands.push([Command.LINE, point.x, point.y]);
+  for (const point2 of inner) {
+    commands.push([Command.LINE, point2.x, point2.y]);
   }
   commands.push([Command.CLOSE]);
   return commands;
@@ -5675,11 +5851,11 @@ function buildSectorCommands(radiusOuter, radiusInner, centerAngle, spanAngle) {
   const outer = arcPoints(radiusOuter, startAngle, endAngle, segments);
   const inner = arcPoints(radiusInner, endAngle, startAngle, segments);
   const commands = [[Command.MOVE, outer[0].x, outer[0].y]];
-  for (const point of outer.slice(1)) {
-    commands.push([Command.LINE, point.x, point.y]);
+  for (const point2 of outer.slice(1)) {
+    commands.push([Command.LINE, point2.x, point2.y]);
   }
-  for (const point of inner) {
-    commands.push([Command.LINE, point.x, point.y]);
+  for (const point2 of inner) {
+    commands.push([Command.LINE, point2.x, point2.y]);
   }
   commands.push([Command.CLOSE]);
   return commands;
@@ -6520,6 +6696,8 @@ function iconFor(text2) {
   if (/description/i.test(text2)) return "info";
   if (/throw/i.test(text2)) return "target";
   if (/^scan|zone/i.test(text2)) return "target";
+  if (/^new turn/i.test(text2)) return "play";
+  if (/undo/i.test(text2)) return "refresh";
   if (/^restore/i.test(text2)) return "refresh";
   if (/^copy/i.test(text2)) return "copy";
   if (/detonate/i.test(text2)) return "attack";
@@ -6698,7 +6876,7 @@ function cloudBonuses(kind, { thermal = false, obscuring = true, sealed = false 
   if (TOXIC[kind] && !sealed) add(TOXIC[kind]);
   return { attributes, skills: {}, ...bonuses.accuracy ? { accuracy: bonuses.accuracy } : {} };
 }
-var pointInZone = (point, zone) => Math.hypot(point.x - zone.center.x, point.y - zone.center.y) <= zone.radiusPx;
+var pointInZone = (point2, zone) => Math.hypot(point2.x - zone.center.x, point2.y - zone.center.y) <= zone.radiusPx;
 var KIND_ORDER = { gas: 0, smoke: 1 };
 function desiredCloudEffects(center, odyssey, zones) {
   const thermal = thermalActive(odyssey), sealed = gasProtected(odyssey);
@@ -6757,7 +6935,7 @@ function installDescriptions() {
 
 // ui/characterView.js
 var esc2 = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-var bonusText = (b) => [...b?.accuracy ? [["Accuracy", b.accuracy]] : [], ...Object.entries(b?.attributes || {}), ...Object.entries(b?.skills || {}), ...RANGE_BANDS.filter(([key]) => b?.rangeReduction?.[key]).map(([key, label]) => [label.split(" \xB7 ")[0] + " relief", b.rangeReduction[key]])].map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(" \xB7 ");
+var bonusText = (b) => [...b?.accuracy ? [["Accuracy", b.accuracy]] : [], ...b?.movement ? [["Movement", b.movement + " m"]] : [], ...Object.entries(b?.attributes || {}), ...Object.entries(b?.skills || {}), ...RANGE_BANDS.filter(([key]) => b?.rangeReduction?.[key]).map(([key, label]) => [label.split(" \xB7 ")[0] + " relief", b.rangeReduction[key]])].map(([k, v]) => `${k} ${v > 0 ? "+" : ""}${v}`).join(" \xB7 ");
 function attributeCards(o, fields, editable) {
   return `<div class="cp-screen"><div class="cp-row cp-roll-options"><label>Roll modifier <input type="number" value="0" data-profile-modifier="attribute" aria-label="Characteristic roll modifier"></label></div><div class="cp-attrs">${fields.map(([k, label]) => {
     const delta = o.modifiers?.attributes?.[k] || 0;
@@ -8080,6 +8258,16 @@ function installCharacterTools(host) {
     if (grip) startDrag(grip, event);
   });
   async function handle(action, node) {
+    if (action === "move-undo" || action === "move-restore") {
+      const id2 = node.closest("#selectedTokenPanel")?.dataset.tokenId || host.getToken()?.id;
+      if (!id2) return;
+      if (action === "move-undo") await host.undoMove(id2);
+      else {
+        await host.restoreMovement(id2);
+        status("Movement restored.", "success");
+      }
+      return;
+    }
     if (action === "vehicle-toggle" || action === "vehicle-enter" || action === "vehicle-exit") {
       const vehicle = getToken(), data = vehicle && host.tracker(vehicle);
       if (!vehicle || vehicle.visible === false && getRole() !== "GM") throw Error("Vehicle is unavailable.");
@@ -8299,13 +8487,13 @@ function installCharacterTools(host) {
         if (!choice) return;
         attribute = choice.attribute;
       }
-      const point = await host.pickPoint(tokenId, item.blastRadius);
-      if (!point) {
+      const point2 = await host.pickPoint(tokenId, item.blastRadius);
+      if (!point2) {
         await host.clearBlast();
         status("Throw cancelled; no grenade spent.", "info");
         return;
       }
-      const prep = await host.prepareThrow(tokenId, id, point, attribute);
+      const prep = await host.prepareThrow(tokenId, id, point2, attribute);
       if (!prep) {
         await host.clearBlast();
         status("Throw cancelled; no grenade spent.", "info");
@@ -8482,6 +8670,16 @@ function installCharacterTools(host) {
       t.odyssey.empShield = value;
     }, true).catch((error) => status(error.message, "error"));
   });
+  document.addEventListener("change", (event) => {
+    const spent = event.target.closest?.("[data-move-spent]");
+    if (spent) {
+      const id = spent.closest("#selectedTokenPanel")?.dataset.tokenId || host.getToken()?.id;
+      if (id) host.setMovementSpent(id, Number(spent.value) || 0).catch((error) => status(error.message, "error"));
+      return;
+    }
+    const free = event.target.closest?.("[data-move-free]");
+    if (free) host.setFreeMove?.(free.checked);
+  });
   document.addEventListener("keydown", (event) => {
     if ((event.key === "Enter" || event.key === " ") && event.target.matches?.(".od-item-usable[data-od-action]")) {
       event.preventDefault();
@@ -8587,6 +8785,7 @@ var ui = {
   syncBtn: document.getElementById("syncBtn"),
   scanWallsBtn: document.getElementById("scanWallsBtn"),
   zonesBtn: document.getElementById("zonesBtn"),
+  newTurnBtn: document.getElementById("newTurnBtn"),
   statusBox: document.getElementById("statusBox"),
   selectionHint: document.getElementById("selectionHint"),
   selectedTokenPanel: document.getElementById("selectedTokenPanel"),
@@ -8655,6 +8854,7 @@ function setLocalSceneItems(items) {
 }
 function setSelectionState(selection) {
   selectionIds = selection ?? [];
+  scheduleMovementSync();
 }
 function setPartyPlayersState(players) {
   partyPlayers = players ?? [];
@@ -9947,10 +10147,10 @@ async function ensureTargetPickerTool() {
     onToolClick: async (_context, event) => {
       if (!targetPickState.active) return false;
       if (targetPickState.pointResolve) {
-        const resolve = targetPickState.pointResolve, point = event.pointerPosition;
+        const resolve = targetPickState.pointResolve, point2 = event.pointerPosition;
         targetPickState.pointResolve = null;
         await stopTargetPick();
-        resolve(point ? { x: point.x, y: point.y } : null);
+        resolve(point2 ? { x: point2.x, y: point2.y } : null);
         return false;
       }
       const attacker = getCharacterById(targetPickState.attackerTokenId);
@@ -10550,6 +10750,7 @@ function renderSelectedToken() {
       ${characterTools ? characterTools.renderVehicle(token) : ""}
       ${canUseToken(token) ? effectChips(odyssey, isEditable()) : ""}
       ${canUseToken(token) ? renderCharacteristicsBlock({ odyssey }) : ""}
+      ${renderMovementBlock(token)}
       ${canUseToken(token) ? renderEnglishSkillsBlock({ odyssey }, gmOnlyDisabled) : ""}
       ${canUseToken(token) && characterTools ? renderCollapsibleSection("Items", characterTools.renderInventory(data), false) : ""}
 
@@ -10621,6 +10822,7 @@ function renderSelectedToken() {
 function render() {
   ui.roleBadge.textContent = playerRole === "GM" ? "GM" : "PLAYER";
   if (ui.scanWallsBtn) ui.scanWallsBtn.hidden = playerRole !== "GM";
+  if (ui.newTurnBtn) ui.newTurnBtn.hidden = playerRole !== "GM";
   if (ui.zonesBtn) {
     ui.zonesBtn.hidden = playerRole !== "GM";
     refreshZonesButton();
@@ -11903,7 +12105,7 @@ async function prepareGrenadeThrow(sourceId, itemId, aim, attribute = "") {
   const centers = new Map(await Promise.all(tokens.map(async (token) => [token.id, await tokenCenter(token)])));
   const options = {};
   for (const key of /* @__PURE__ */ new Set([resolution.landing, "aimed", "thrower"])) {
-    const hits = await blastTargets(points[key], tokens, item.blastRadius, async (point, token) => measure(point, centers.get(token.id)));
+    const hits = await blastTargets(points[key], tokens, item.blastRadius, async (point2, token) => measure(point2, centers.get(token.id)));
     options[key] = { center: points[key], entries: hits.map(({ token, meters }) => ({ id: token.id, name: token.visible === false && playerRole !== "GM" ? "Hidden character" : getCharacterName(token), meters: Math.round(meters * 10) / 10, factor: blastFactor(meters, item.blastRadius), covered: lineBlocked(points[key], centers.get(token.id), walls) })) };
   }
   return {
@@ -12220,6 +12422,183 @@ async function reconcileCloudEffectsOnScene() {
     }
   }
 }
+var INITIATIVE_META_KEY = "com.codex.odyssey-initiative/metadata";
+var MOVE_OVERLAY_KEY = "com.codex.body-hp/move-overlay";
+var gmFreeMove = false;
+var movementBaseline = /* @__PURE__ */ new Map();
+var lastActiveTurn = /* @__PURE__ */ new Map();
+var movementTimer = null;
+var movementRunning = false;
+var movementAgain = false;
+function scheduleMovementSync() {
+  if (movementTimer) clearTimeout(movementTimer);
+  movementTimer = setTimeout(() => {
+    movementTimer = null;
+    void runMovementSync();
+  }, 150);
+}
+async function runMovementSync() {
+  if (movementRunning) {
+    movementAgain = true;
+    return;
+  }
+  movementRunning = true;
+  try {
+    do {
+      movementAgain = false;
+      await processMovement();
+      await requestMovementOverlays();
+    } while (movementAgain);
+  } catch (error) {
+    console.warn("[Odyssey] Movement sync failed", error);
+  } finally {
+    movementRunning = false;
+  }
+}
+var movementTokens = () => characterListCache.filter((t) => getTrackerData(t).enabled && !getTrackerData(t).odyssey.vehicle?.enabled);
+async function processMovement() {
+  if (playerRole !== "GM") return;
+  const tokens = movementTokens();
+  if (!tokens.length) return;
+  const measure = await sceneMeasure(), walls = wallSegments(sceneItems);
+  for (const token of tokens) {
+    const data = getTrackerData(token), name = getCharacterName(token);
+    let movement = data.odyssey.movement, changed = false, note = null;
+    const active = token.metadata?.[INITIATIVE_META_KEY]?.active === true, wasActive = lastActiveTurn.get(token.id);
+    lastActiveTurn.set(token.id, active);
+    if (active && wasActive === false) {
+      movement = resetMovement(movement);
+      changed = true;
+    }
+    const pos = { x: token.position.x, y: token.position.y }, last = movement.last ?? movementBaseline.get(token.id);
+    if (!last) movementBaseline.set(token.id, pos);
+    else if (Math.hypot(pos.x - last.x, pos.y - last.y) > MOVE_JITTER_PX) {
+      if (gmFreeMove && token.lastModifiedUserId === playerId) {
+        movement = { ...movement, last: pos };
+        changed = true;
+      } else {
+        const center = await tokenCenter(token), from = { x: center.x - (pos.x - last.x), y: center.y - (pos.y - last.y) };
+        if (lineBlocked(from, center, walls)) {
+          await queueTrackerWrite(token.id, () => lib_default.scene.items.updateItems([token.id], (items) => {
+            for (const item of items) item.position = { x: last.x, y: last.y };
+          }));
+          note = [`\u{1F9F1} ${name}'s move was blocked by a wall and put back`, `${name} tried to move through a wall; the token was returned to its previous position.`, "info"];
+        } else {
+          const meters = await measure(last, pos);
+          if (meters != null) {
+            const budget = movementBudget(getOdysseyData2(token)), before = movement.spent;
+            movement = recordMove(movement, { from: last, to: pos, meters: round1(meters) });
+            changed = true;
+            if (crossedLimit(budget, before, movement.spent)) note = [`\u{1F3C3} ${name} is over the movement limit`, `${name} has moved ${movement.spent} m of ${round1(budget)} m this turn (over by ${round1(movement.spent - budget)} m). The GM can send the token back or restore movement.`, "error"];
+          }
+        }
+      }
+    }
+    if (changed) await updateTrackerData2(token.id, (current2) => {
+      const next = structuredClone(current2);
+      next.odyssey.movement = movement;
+      return next;
+    });
+    if (note) {
+      setStatus(note[1], note[2] === "error" ? "error" : "info");
+      try {
+        await pushDebugEntry(note[0], note[1], note[2]);
+      } catch (error) {
+        console.warn("[Odyssey] Movement note was saved; public log failed", error);
+      }
+    }
+  }
+}
+async function undoMovement(tokenId) {
+  const token = getCharacterById(tokenId);
+  if (!token || !canUseToken(token)) throw new Error("You cannot move this character.");
+  const undone = undoMove(getTrackerData(token).odyssey.movement);
+  if (!undone) throw new Error("There is no step to undo.");
+  await queueTrackerWrite(tokenId, () => lib_default.scene.items.updateItems([tokenId], (items) => {
+    for (const item of items) {
+      const data = getTrackerData(item);
+      data.odyssey.movement = undone.movement;
+      item.position = { x: undone.move.from.x, y: undone.move.from.y };
+      item.metadata[META_KEY] = sanitizeTrackerData(data);
+    }
+  }));
+  await syncState();
+  scheduleRender();
+  scheduleMovementSync();
+  setStatus(`${getCharacterName(token)} stepped back ${undone.move.meters} m.`, "info");
+}
+async function gmChangeMovement(tokenId, change) {
+  if (playerRole !== "GM") throw new Error("Only the GM can change movement.");
+  const ids = tokenId ? [tokenId] : movementTokens().map((t) => t.id);
+  for (const id of ids) await updateTrackerData2(id, (current2) => {
+    const next = structuredClone(current2);
+    next.odyssey.movement = change(next.odyssey.movement);
+    return next;
+  });
+  await syncState();
+  scheduleRender();
+  scheduleMovementSync();
+}
+var restoreMovement = (tokenId) => gmChangeMovement(tokenId, resetMovement);
+var setMovementSpent = (tokenId, value) => gmChangeMovement(tokenId, (m) => setSpent(m, value));
+function renderMovementBlock(token) {
+  if (!canUseToken(token) || getTrackerData(token).odyssey.vehicle?.enabled) return "";
+  const data = getTrackerData(token), movement = data.odyssey.movement, budget = round1(movementBudget(getOdysseyData2(token))), left = remainingMovement(budget, movement), over = left < 0;
+  const pct = budget > 0 ? Math.min(100, Math.round(movement.spent / budget * 100)) : 100, gm = playerRole === "GM";
+  return renderCollapsibleSection("Movement", `
+    <div class="od-move" data-movement>
+      <div class="od-move-bar${over ? " over" : ""}" role="progressbar" aria-valuemin="0" aria-valuemax="${budget}" aria-valuenow="${movement.spent}"><span style="width:${pct}%"></span></div>
+      <div class="cp-row"><b data-movement-text>${movement.spent} / ${budget} m</b><span class="cp-muted">${over ? `over by ${round1(-left)} m` : `${left} m left`}</span>
+        ${movement.moves.length ? '<button type="button" data-od-action="move-undo">Undo last move</button>' : ""}
+        ${gm ? '<button type="button" data-od-action="move-restore">Restore movement</button>' : ""}</div>
+      ${gm ? `<div class="cp-row"><label class="cp-muted od-move-spent">Spent (GM) <input type="number" min="0" max="9999" step="0.5" value="${movement.spent}" data-move-spent aria-label="Movement spent"></label><label class="cp-muted"><input type="checkbox" data-move-free ${gmFreeMove ? "checked" : ""}> My moves are free (not counted, not blocked)</label></div>` : ""}
+      <p class="cp-muted">10 m plus 1 m for every point of Agility above 10 (${data.odyssey.movement.last ? "tracked from where the token was last dropped" : "tracking starts at the next move"}). Walls stop a move; going over only warns.</p>
+    </div>`, true, "movement");
+}
+var movementOverlayWanted = false;
+var movementOverlayRunner = null;
+function requestMovementOverlays() {
+  movementOverlayWanted = true;
+  movementOverlayRunner ?? (movementOverlayRunner = (async () => {
+    try {
+      while (movementOverlayWanted) {
+        movementOverlayWanted = false;
+        await applyMovementOverlays();
+      }
+    } finally {
+      movementOverlayRunner = null;
+    }
+  })());
+  return movementOverlayRunner;
+}
+async function applyMovementOverlays() {
+  const wanted = [];
+  const tokens = characterListCache.filter((t) => selectionIds.includes(t.id) && (playerRole === "GM" || canUseToken(t)) && getTrackerData(t).enabled && !getTrackerData(t).odyssey.vehicle?.enabled);
+  if (tokens.length) {
+    const [dpi, scale] = await Promise.all([lib_default.scene.grid.getDpi(), lib_default.scene.grid.getScale()]), perCell = distanceMeters(1, scale);
+    for (const token of tokens) {
+      const data = getTrackerData(token), budget = round1(movementBudget(getOdysseyData2(token))), left = remainingMovement(budget, data.odyssey.movement);
+      const bounds = await lib_default.scene.items.getItemBounds([token.id]), radius = perCell ? Math.max(0, left) / perCell * dpi : 0;
+      wanted.push({ id: token.id, center: bounds.center, top: bounds.min.y, radius, over: left < 0, text: `${data.odyssey.movement.spent} / ${budget} m`, left });
+    }
+  }
+  const signature = (w) => JSON.stringify([Math.round(w.center.x), Math.round(w.center.y), Math.round(w.radius), w.text, w.over]);
+  const existing = (await lib_default.scene.local.getItems()).filter((i) => i.metadata?.[MOVE_OVERLAY_KEY]);
+  const keep = /* @__PURE__ */ new Set(), remove = [];
+  for (const item of existing) {
+    const info = item.metadata[MOVE_OVERLAY_KEY], w = wanted.find((x) => x.id === info.token);
+    if (w && info.sig === signature(w) && !keep.has(`${w.id}:${info.part}`)) keep.add(`${w.id}:${info.part}`);
+    else remove.push(item.id);
+  }
+  if (remove.length) await lib_default.scene.local.deleteItems(remove);
+  const add = [];
+  for (const w of wanted) {
+    const meta = (part) => ({ [MOVE_OVERLAY_KEY]: { token: w.id, part, sig: signature(w) } }), color = w.over ? "#ef4444" : "#4ade80";
+    if (!keep.has(`${w.id}:ring`) && w.radius > 0) add.push(buildShape().shapeType("CIRCLE").width(w.radius * 2).height(w.radius * 2).position(w.center).fillColor(color).fillOpacity(0.06).strokeColor(color).strokeOpacity(0.55).strokeWidth(2).strokeDash([10, 8]).layer("DRAWING").locked(true).disableHit(true).metadata(meta("ring")).build());
+    if (!keep.has(`${w.id}:label`)) add.push(buildLabel().plainText(w.text).position({ x: w.center.x, y: w.top - 8 }).backgroundColor(w.over ? "#7f1d1d" : "#14532d").backgroundOpacity(0.9).pointerDirection("DOWN").layer("TEXT").locked(true).disableHit(true).metadata(meta("label")).build());
+  }
+  if (add.length) await lib_default.scene.local.addItems(add);
+}
 async function useCharacterItem(sourceId, itemId, targetId, partName, attribute = "") {
   const effectId = crypto.randomUUID();
   let result, actorName;
@@ -12367,6 +12746,13 @@ function bindUiEvents() {
     void syncState(true).catch((error) => {
       setStatus(error?.message ?? "Refresh failed.", "error");
     });
+  });
+  ui.newTurnBtn?.addEventListener("click", () => {
+    if (!isEditable()) {
+      setStatus("Only the GM can start a new turn.", "error");
+      return;
+    }
+    void restoreMovement(null).then(() => setStatus("Movement restored for everyone.", "success")).catch((error) => setStatus(error?.message ?? "Could not restore movement.", "error"));
   });
   ui.zonesBtn?.addEventListener("click", () => {
     if (!isEditable()) {
@@ -12973,6 +13359,12 @@ lib_default.onReady(async () => {
       },
       useItem: useCharacterItem,
       transferEntry: transferCharacterEntry,
+      undoMove: undoMovement,
+      restoreMovement,
+      setMovementSpent,
+      setFreeMove: (on) => {
+        gmFreeMove = !!on;
+      },
       pickPoint: pickGrenadePoint,
       prepareThrow: prepareGrenadeThrow,
       commitThrow: commitGrenadeThrow,
@@ -13024,13 +13416,18 @@ lib_default.onReady(async () => {
       scheduleRender();
       scheduleSceneSideEffects(items);
       scheduleCloudSync();
+      scheduleMovementSync();
     });
     scheduleCloudSync();
+    scheduleMovementSync();
     lib_default.scene.local.onChange((items) => {
       setLocalSceneItems(items);
     });
     lib_default.player.onChange((player) => {
-      if (playerRole !== player.role) scheduleCloudSync();
+      if (playerRole !== player.role) {
+        scheduleCloudSync();
+        scheduleMovementSync();
+      }
       playerRole = player.role;
       playerId = player.id ?? playerId;
       playerName = player.name ?? playerName;

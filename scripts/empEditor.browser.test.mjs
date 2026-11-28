@@ -44,9 +44,10 @@ try{
  // Grenades have an EMP strength; other usables do not.
  await openEditor('consumable');assert.equal(await page.locator('dialog [name="hp"]').inputValue(),'1');// every item has a critical durability
  await page.locator('dialog [name="subtype"]').selectOption('grenade');while(await page.locator('dialog details.od-section:not([open])>summary:visible').count())await page.locator('dialog details.od-section:not([open])>summary:visible').first().click();assert.equal(await page.locator('dialog [name="empStrength"]').count(),1);
- await page.locator('dialog [name="name"]').fill('EMP grenade');await page.locator('dialog [name="empStrength"]').fill('45');await page.locator('dialog [name="blastRadius"]').fill('4');await save();
+ assert.equal(await page.locator('dialog [name="leaveZone"]').isChecked(),true);// the area stays on the map by default
+ await page.locator('dialog [name="name"]').fill('EMP grenade');await page.locator('dialog [name="empStrength"]').fill('45');await page.locator('dialog [name="blastRadius"]').fill('4');await page.locator('dialog [name="leaveZone"]').uncheck();await save();
  await page.waitForFunction(()=>window.odysseyTest.data().odyssey.inventory.items.some(i=>i.name==='EMP grenade'));
- assert.equal(await page.evaluate(()=>window.odysseyTest.data().odyssey.inventory.items.find(i=>i.name==='EMP grenade').empStrength),45);
+ assert.deepEqual(await page.evaluate(()=>{const g=window.odysseyTest.data().odyssey.inventory.items.find(i=>i.name==='EMP grenade');return [g.empStrength,g.leaveZone];}),[45,false]);
  await openEditor('consumable');await page.locator('dialog [name="subtype"]').selectOption('medkit');assert.equal(await page.locator('dialog [name="empStrength"]').count(),0);await page.locator('dialog [data-cancel]').click();
  assert.deepEqual(errors,[]);console.log('EMP editor passed: electronic flag defaults, protection (negative too), weapons, offline state kept on edit, grenade EMP strength.');
 }catch(error){console.error(error);process.exitCode=1;}finally{await browser.close();server.close();}

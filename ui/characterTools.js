@@ -250,7 +250,8 @@ export function installCharacterTools(host) {
       }
       const point=await host.pickPoint(tokenId,item.blastRadius);if(!point){await host.clearBlast();status('Throw cancelled; no grenade spent.','info');return;}
       const prep=await host.prepareThrow(tokenId,id,point,attribute);if(!prep){await host.clearBlast();status('Throw cancelled; no grenade spent.','info');return;}
-      const decision=await grenadeDialog(prep,getRole()==='GM',host);if(!decision){status('Throw cancelled; no grenade spent.','info');return;}
+      // Only the GM sees the throw preview (and may override the landing); a player's throw is applied as rolled.
+      const decision=getRole()==='GM'?await grenadeDialog(prep,true,host):{option:prep.proposed};if(!decision){status('Throw cancelled; no grenade spent.','info');return;}
       const result=await host.commitThrow(prep,decision);status(result.summary,'success');return;
     } else if(action==='emp-restore') {
       await mutate(tokenId,t=>{restoreModule(t.odyssey,node.dataset.entryType,id,{repair:node.dataset.repair==='1'});reconcileEquipment(t);},true);

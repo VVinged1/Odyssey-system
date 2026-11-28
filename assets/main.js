@@ -934,6 +934,7 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     offline: ["offline", "burned"].includes(r.offline) ? r.offline : "",
     offlineNote: text(r.offlineNote, 80),
     empStrength: int(r.empStrength, 999),
+    leaveZone: r.leaveZone === void 0 ? true : r.leaveZone === true,
     blastRadius: num(r.blastRadius, 999),
     blastDamage: int(r.blastDamage, 999),
     blastPenetration: Math.max(-99, Math.min(99, Math.trunc(Number(r.blastPenetration) || 0))),
@@ -6513,7 +6514,7 @@ var paths = {
 function iconFor(text2) {
   if (/description/i.test(text2)) return "info";
   if (/throw/i.test(text2)) return "target";
-  if (/^scan/i.test(text2)) return "target";
+  if (/^scan|zone/i.test(text2)) return "target";
   if (/^restore/i.test(text2)) return "refresh";
   if (/^copy/i.test(text2)) return "copy";
   if (/detonate/i.test(text2)) return "attack";
@@ -6825,7 +6826,7 @@ function captureBlueprint(tracker, type, id) {
     }
   } else {
     values = {};
-    for (const key of ["kind", "name", "description", "armor", "criticalMax", "playerRemovable", "slots", "subtype", "healCritical", "abilities", "bonuses", "blastRadius", "blastDamage", "blastPenetration", "effectDuration", "electronic", "empProtection", "empStrength", "hp"]) if (entry[key] !== void 0) values[key] = structuredClone(entry[key]);
+    for (const key of ["kind", "name", "description", "armor", "criticalMax", "playerRemovable", "slots", "subtype", "healCritical", "abilities", "bonuses", "blastRadius", "blastDamage", "blastPenetration", "effectDuration", "electronic", "empProtection", "empStrength", "hp", "leaveZone"]) if (entry[key] !== void 0) values[key] = structuredClone(entry[key]);
     values.quantity = 1;
     values.criticalDamage = 0;
     values.slots ?? (values.slots = [entry.slot || "any"]);
@@ -7330,6 +7331,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
     if (form.querySelector("[data-equipment-slots]")) values.slots = [...form.querySelectorAll('[name="equipmentSlot"]:checked')].map((e) => e.value);
     values.playerRemovable = !!form.elements.playerRemovable?.checked;
     if (form.elements.electronic) values.electronic = form.elements.electronic.checked;
+    if (form.elements.leaveZone) values.leaveZone = form.elements.leaveZone.checked;
     const bonuses = { attributes: {}, skills: {}, skillCategories: {} };
     for (const input of form.querySelectorAll('[name^="attr:"],[name^="skill:"]')) {
       const [kind, ...key] = input.name.split(":");
@@ -7356,7 +7358,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
       if (values.subtype === "stim") html += bonusEditor(values.bonuses, false);
       if (!values.subtype || values.subtype === "grenade") {
         const num2 = (name, label, value, { min = 0, step = 1 } = {}) => "<label>" + label + '<input name="' + name + '" type="number" min="' + min + '" max="999" step="' + step + '" value="' + esc2(value ?? 0) + '"></label>';
-        html += num2("blastRadius", "Blast radius \xB7 m", values.blastRadius ?? 3, { step: 0.5 }) + num2("blastDamage", "Damage to Torso \xB7 0 = none", values.blastDamage ?? 0) + num2("empStrength", "EMP strength \xB7 0 = no EMP", values.empStrength ?? 0) + num2("blastPenetration", "Armor penetration", values.blastPenetration ?? 0, { min: -99 }) + '<label>Effect duration \xB7 note<input name="effectDuration" maxlength="80" value="' + esc2(values.effectDuration || "") + '" placeholder="e.g. 3 rounds"></label><p class="cp-muted">Thrown at a spot on the map; everyone in the radius is hit: 100% in the inner third, 50% in the middle third, 25% in the outer third. Damage hits the Torso (armor reduced by penetration). Set \u201CUse skill\u201D above (e.g. Throwing) for the throw check, d100 + skill vs a difficulty by distance: up to 5 m none, 5\u201315 m d100, beyond that d100 +1 per metre over 15. Without a skill the grenade always lands on target with no criticals.</p>';
+        html += num2("blastRadius", "Blast radius \xB7 m", values.blastRadius ?? 3, { step: 0.5 }) + num2("blastDamage", "Damage to Torso \xB7 0 = none", values.blastDamage ?? 0) + num2("empStrength", "EMP strength \xB7 0 = no EMP", values.empStrength ?? 0) + checkbox("leaveZone", "Leave the blast area on the map until the GM removes it", values.leaveZone ?? true) + num2("blastPenetration", "Armor penetration", values.blastPenetration ?? 0, { min: -99 }) + '<label>Effect duration \xB7 note<input name="effectDuration" maxlength="80" value="' + esc2(values.effectDuration || "") + '" placeholder="e.g. 3 rounds"></label><p class="cp-muted">Thrown at a spot on the map; everyone in the radius is hit: 100% in the inner third, 50% in the middle third, 25% in the outer third. Damage hits the Torso (armor reduced by penetration). Set \u201CUse skill\u201D above (e.g. Throwing) for the throw check, d100 + skill vs a difficulty by distance: up to 5 m none, 5\u201315 m d100, beyond that d100 +1 per metre over 15. Without a skill the grenade always lands on target with no criticals.</p>';
       }
     }
     if (kind === "consumable") html += section("durability", "Critical durability (CD)", 0, hpFields(), "CD " + (values.hp ?? 1));
@@ -8248,7 +8250,7 @@ function installCharacterTools(host) {
         status("Throw cancelled; no grenade spent.", "info");
         return;
       }
-      const decision = await grenadeDialog(prep, getRole() === "GM", host);
+      const decision = getRole() === "GM" ? await grenadeDialog(prep, true, host) : { option: prep.proposed };
       if (!decision) {
         status("Throw cancelled; no grenade spent.", "info");
         return;
@@ -8523,6 +8525,7 @@ var ui = {
   refreshBtn: document.getElementById("refreshBtn"),
   syncBtn: document.getElementById("syncBtn"),
   scanWallsBtn: document.getElementById("scanWallsBtn"),
+  zonesBtn: document.getElementById("zonesBtn"),
   statusBox: document.getElementById("statusBox"),
   selectionHint: document.getElementById("selectionHint"),
   selectedTokenPanel: document.getElementById("selectedTokenPanel"),
@@ -10555,6 +10558,10 @@ function renderSelectedToken() {
 function render() {
   ui.roleBadge.textContent = playerRole === "GM" ? "GM" : "PLAYER";
   if (ui.scanWallsBtn) ui.scanWallsBtn.hidden = playerRole !== "GM";
+  if (ui.zonesBtn) {
+    ui.zonesBtn.hidden = playerRole !== "GM";
+    refreshZonesButton();
+  }
   ui.clearDebugBtn?.classList.toggle("hidden", playerRole !== "GM");
   renderSelectedToken();
   renderDebugConsole();
@@ -11663,6 +11670,67 @@ async function transferCharacterEntry(sourceId, targetId, type, entryId, quantit
   return { summary };
 }
 var GRENADE_BLAST_KEY = "com.codex.body-hp/grenade-blast";
+var GRENADE_ZONE_KEY = "com.codex.body-hp/grenade-zone";
+var GRENADE_ZONE_CHANNEL = "com.codex.body-hp/grenade-zone";
+var ZONE_STYLES = { frag: { color: "#ff5a3d", fill: 0.22, label: "Blast" }, emp: { color: "#3ea6ff", fill: 0.22, label: "EMP" }, effect: { color: "#9ca3af", fill: 0.38, label: "Effect / smoke" } };
+function sanitizeZone(raw) {
+  const x = Number(raw?.center?.x), y = Number(raw?.center?.y), radiusMeters = Number(raw?.radiusMeters);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(radiusMeters) || radiusMeters <= 0) return null;
+  const id = String(raw.id || "").slice(0, 80);
+  if (id.length < 8) return null;
+  return { id, center: { x, y }, radiusMeters: Math.min(200, radiusMeters), name: String(raw.name || "Blast area").slice(0, 80), kind: Object.hasOwn(ZONE_STYLES, raw.kind) ? raw.kind : "frag" };
+}
+async function createGrenadeZoneShape(zone) {
+  if ((await lib_default.scene.items.getItems()).some((i) => i.id === zone.id)) return;
+  const [dpi, scale] = await Promise.all([lib_default.scene.grid.getDpi(), lib_default.scene.grid.getScale()]), perCell = distanceMeters(1, scale);
+  if (!perCell) throw new Error("Set scene ruler units to metres or feet to draw the blast area.");
+  const radius = zone.radiusMeters / perCell * dpi, style = ZONE_STYLES[zone.kind];
+  const shape = buildShape().id(zone.id).name(zone.name).shapeType("CIRCLE").width(radius * 2).height(radius * 2).position(zone.center).fillColor(style.color).fillOpacity(style.fill).strokeColor(style.color).strokeOpacity(0.95).strokeWidth(3).strokeDash([14, 8]).layer("DRAWING").locked(true).disableHit(true).metadata({ [GRENADE_ZONE_KEY]: { kind: zone.kind, radiusMeters: zone.radiusMeters, name: zone.name } }).build();
+  await lib_default.scene.items.addItems([shape]);
+}
+async function leaveGrenadeZone({ center, radiusMeters, item, actorName }) {
+  const zone = { id: crypto.randomUUID(), center: { x: center.x, y: center.y }, radiusMeters, name: `${item.name} \xB7 ${actorName}`.slice(0, 80), kind: item.empStrength > 0 ? "emp" : item.blastDamage > 0 ? "frag" : "effect" };
+  try {
+    if (playerRole !== "GM" && typeof lib_default.player.hasPermission === "function" && !await lib_default.player.hasPermission("DRAWING_CREATE")) throw new Error("No permission to draw.");
+    await createGrenadeZoneShape(zone);
+  } catch (error) {
+    if (playerRole === "GM") throw error;
+    await lib_default.broadcast.sendMessage(GRENADE_ZONE_CHANNEL, { zone }, { destination: "ALL" });
+  }
+}
+var grenadeZoneItems = async () => (await lib_default.scene.items.getItems()).filter((i) => i.metadata?.[GRENADE_ZONE_KEY]);
+async function showGrenadeZones() {
+  const dialog = document.createElement("dialog");
+  dialog.className = "od-dialog od-zones-dialog";
+  document.body.append(dialog);
+  const draw = async () => {
+    const zones = await grenadeZoneItems();
+    dialog.innerHTML = `<form method="dialog"><h2>Grenade zones</h2>${zones.length ? zones.map((z) => {
+      const m = z.metadata[GRENADE_ZONE_KEY], style = ZONE_STYLES[m.kind] || ZONE_STYLES.frag;
+      return `<div class="od-zone-row"><span class="od-zone-swatch" style="background:${style.color}"></span><span><b>${escapeHtml(z.name || m.name || "Blast area")}</b><br><span class="cp-muted">${escapeHtml(style.label)} \xB7 radius ${Math.round(m.radiusMeters * 10) / 10} m</span></span><button type="button" data-zone-remove="${escapeHtml(z.id)}">Remove</button></div>`;
+    }).join("") : '<p class="cp-muted">No grenade areas on the map.</p>'}<div class="cp-row">${zones.length ? '<button type="button" data-zone-remove-all>Remove all</button>' : ""}<button type="submit">Close</button></div></form>`;
+  };
+  dialog.addEventListener("click", (event) => {
+    const one = event.target.closest("[data-zone-remove]"), all = event.target.closest("[data-zone-remove-all]");
+    if (!one && !all) return;
+    void (async () => {
+      const ids = one ? [one.dataset.zoneRemove] : (await grenadeZoneItems()).map((i) => i.id);
+      if (ids.length) await lib_default.scene.items.deleteItems(ids);
+      await draw();
+      refreshZonesButton();
+    })().catch((error) => setStatus(error?.message ?? "Could not remove the area.", "error"));
+  });
+  dialog.addEventListener("close", () => dialog.remove());
+  await draw();
+  dialog.showModal();
+}
+function refreshZonesButton() {
+  if (!ui.zonesBtn || playerRole !== "GM") return;
+  const n2 = sceneItems.filter((i) => i.metadata?.[GRENADE_ZONE_KEY]).length, label = `Grenade zones (${n2})`;
+  ui.zonesBtn.title = label;
+  ui.zonesBtn.setAttribute("aria-label", label);
+  ui.zonesBtn.dataset.count = String(n2);
+}
 async function sceneMeasure() {
   const scale = await lib_default.scene.grid.getScale();
   return async (from, to) => distanceMeters(await lib_default.scene.grid.getDistance(from, to), scale);
@@ -11948,6 +12016,13 @@ async function commitGrenadeThrow(prep, { option, hitIds } = {}) {
     console.warn("[Odyssey] Throw was saved; public log failed", error);
   }
   await clearGrenadeBlast();
+  if (chosen && logItem.leaveZone !== false) {
+    try {
+      await leaveGrenadeZone({ center: chosen.center, radiusMeters: prep.radius, item: logItem, actorName });
+    } catch (error) {
+      console.warn("[Odyssey] Throw was saved; the blast area could not be drawn", error);
+    }
+  }
   return { summary };
 }
 async function useCharacterItem(sourceId, itemId, targetId, partName, attribute = "") {
@@ -12097,6 +12172,13 @@ function bindUiEvents() {
     void syncState(true).catch((error) => {
       setStatus(error?.message ?? "Refresh failed.", "error");
     });
+  });
+  ui.zonesBtn?.addEventListener("click", () => {
+    if (!isEditable()) {
+      setStatus("Only the GM can manage grenade zones.", "error");
+      return;
+    }
+    void showGrenadeZones().catch((error) => setStatus(error?.message ?? "Could not open the zones.", "error"));
   });
   ui.scanWallsBtn?.addEventListener("click", () => {
     if (!isEditable()) {
@@ -12766,6 +12848,11 @@ lib_default.onReady(async () => {
     lib_default.party.onChange((players) => {
       setPartyPlayersState(players);
       scheduleRender();
+    });
+    lib_default.broadcast.onMessage(GRENADE_ZONE_CHANNEL, (event) => {
+      if (playerRole !== "GM") return;
+      const zone = sanitizeZone(event?.data?.zone);
+      if (zone) void createGrenadeZoneShape(zone).catch((error) => console.warn("[Odyssey] Could not draw a player's blast area", error));
     });
     lib_default.broadcast.onMessage(DEBUG_BROADCAST_CHANNEL, (event) => {
       const payload = event?.data;

@@ -568,6 +568,7 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     offline: ["offline", "burned"].includes(r.offline) ? r.offline : "",
     offlineNote: text(r.offlineNote, 80),
     empStrength: int(r.empStrength, 999),
+    leaveZone: r.leaveZone === void 0 ? true : r.leaveZone === true,
     blastRadius: num(r.blastRadius, 999),
     blastDamage: int(r.blastDamage, 999),
     blastPenetration: Math.max(-99, Math.min(99, Math.trunc(Number(r.blastPenetration) || 0))),

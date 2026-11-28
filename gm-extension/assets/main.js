@@ -532,7 +532,7 @@ var paths = {
 function iconFor(text2) {
   if (/description/i.test(text2)) return "info";
   if (/throw/i.test(text2)) return "target";
-  if (/^scan/i.test(text2)) return "target";
+  if (/^scan|zone/i.test(text2)) return "target";
   if (/^restore/i.test(text2)) return "refresh";
   if (/^copy/i.test(text2)) return "copy";
   if (/detonate/i.test(text2)) return "attack";
@@ -830,6 +830,7 @@ function normalizeInventory(raw, weapons = [], preferredId = "", skillLabels = {
     offline: ["offline", "burned"].includes(r.offline) ? r.offline : "",
     offlineNote: text(r.offlineNote, 80),
     empStrength: int(r.empStrength, 999),
+    leaveZone: r.leaveZone === void 0 ? true : r.leaveZone === true,
     blastRadius: num(r.blastRadius, 999),
     blastDamage: int(r.blastDamage, 999),
     blastPenetration: Math.max(-99, Math.min(99, Math.trunc(Number(r.blastPenetration) || 0))),

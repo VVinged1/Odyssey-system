@@ -141,6 +141,7 @@ const ui = {
   refreshBtn: document.getElementById("refreshBtn"),
   syncBtn: document.getElementById("syncBtn"),
   scanWallsBtn: document.getElementById("scanWallsBtn"),
+  zonesBtn: document.getElementById("zonesBtn"),
   statusBox: document.getElementById("statusBox"),
   selectionHint: document.getElementById("selectionHint"),
   selectedTokenPanel: document.getElementById("selectedTokenPanel"),
@@ -3574,6 +3575,7 @@ function renderAllCharacters() {
 function render() {
   ui.roleBadge.textContent = playerRole === "GM" ? "GM" : "PLAYER";
   if (ui.scanWallsBtn) ui.scanWallsBtn.hidden = playerRole !== "GM";
+  if (ui.zonesBtn) { ui.zonesBtn.hidden = playerRole !== "GM"; refreshZonesButton(); }
 
 
   ui.clearDebugBtn?.classList.toggle("hidden", playerRole !== "GM");
@@ -4814,6 +4816,67 @@ async function transferCharacterEntry(sourceId,targetId,type,entryId,quantity=1)
 
 // ---- Grenades -------------------------------------------------------------
 const GRENADE_BLAST_KEY = "com.codex.body-hp/grenade-blast";
+// A blast area left on the map after a throw (shared, visible to everyone) until the GM removes it.
+const GRENADE_ZONE_KEY = "com.codex.body-hp/grenade-zone";
+const GRENADE_ZONE_CHANNEL = "com.codex.body-hp/grenade-zone";
+const ZONE_STYLES = { frag: { color: "#ff5a3d", fill: 0.22, label: "Blast" }, emp: { color: "#3ea6ff", fill: 0.22, label: "EMP" }, effect: { color: "#9ca3af", fill: 0.38, label: "Effect / smoke" } };
+// Anything that arrives over the channel is untrusted: clamp every value.
+function sanitizeZone(raw) {
+  const x = Number(raw?.center?.x), y = Number(raw?.center?.y), radiusMeters = Number(raw?.radiusMeters);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(radiusMeters) || radiusMeters <= 0) return null;
+  const id = String(raw.id || "").slice(0, 80);
+  if (id.length < 8) return null;
+  return { id, center: { x, y }, radiusMeters: Math.min(200, radiusMeters), name: String(raw.name || "Blast area").slice(0, 80), kind: Object.hasOwn(ZONE_STYLES, raw.kind) ? raw.kind : "frag" };
+}
+async function createGrenadeZoneShape(zone) {
+  if ((await OBR.scene.items.getItems()).some((i) => i.id === zone.id)) return;
+  const [dpi, scale] = await Promise.all([OBR.scene.grid.getDpi(), OBR.scene.grid.getScale()]), perCell = distanceMeters(1, scale);
+  if (!perCell) throw new Error("Set scene ruler units to metres or feet to draw the blast area.");
+  const radius = (zone.radiusMeters / perCell) * dpi, style = ZONE_STYLES[zone.kind];
+  const shape = buildShape().id(zone.id).name(zone.name).shapeType("CIRCLE").width(radius * 2).height(radius * 2).position(zone.center)
+    .fillColor(style.color).fillOpacity(style.fill).strokeColor(style.color).strokeOpacity(0.95).strokeWidth(3).strokeDash([14, 8])
+    .layer("DRAWING").locked(true).disableHit(true).metadata({ [GRENADE_ZONE_KEY]: { kind: zone.kind, radiusMeters: zone.radiusMeters, name: zone.name } }).build();
+  await OBR.scene.items.addItems([shape]);
+}
+// Players may not be allowed to draw: then the GM's client draws it from a broadcast.
+async function leaveGrenadeZone({ center, radiusMeters, item, actorName }) {
+  const zone = { id: crypto.randomUUID(), center: { x: center.x, y: center.y }, radiusMeters, name: `${item.name} · ${actorName}`.slice(0, 80), kind: item.empStrength > 0 ? "emp" : item.blastDamage > 0 ? "frag" : "effect" };
+  try {
+    if (playerRole !== "GM" && typeof OBR.player.hasPermission === "function" && !(await OBR.player.hasPermission("DRAWING_CREATE"))) throw new Error("No permission to draw.");
+    await createGrenadeZoneShape(zone);
+  } catch (error) {
+    if (playerRole === "GM") throw error;
+    await OBR.broadcast.sendMessage(GRENADE_ZONE_CHANNEL, { zone }, { destination: "ALL" });
+  }
+}
+const grenadeZoneItems = async () => (await OBR.scene.items.getItems()).filter((i) => i.metadata?.[GRENADE_ZONE_KEY]);
+// GM: list the areas left on the map, remove one or all.
+async function showGrenadeZones() {
+  const dialog = document.createElement("dialog");
+  dialog.className = "od-dialog od-zones-dialog";
+  document.body.append(dialog);
+  const draw = async () => {
+    const zones = await grenadeZoneItems();
+    dialog.innerHTML = `<form method="dialog"><h2>Grenade zones</h2>${zones.length ? zones.map((z) => { const m = z.metadata[GRENADE_ZONE_KEY], style = ZONE_STYLES[m.kind] || ZONE_STYLES.frag; return `<div class="od-zone-row"><span class="od-zone-swatch" style="background:${style.color}"></span><span><b>${escapeHtml(z.name || m.name || "Blast area")}</b><br><span class="cp-muted">${escapeHtml(style.label)} · radius ${Math.round(m.radiusMeters * 10) / 10} m</span></span><button type="button" data-zone-remove="${escapeHtml(z.id)}">Remove</button></div>`; }).join("") : '<p class="cp-muted">No grenade areas on the map.</p>'}<div class="cp-row">${zones.length ? '<button type="button" data-zone-remove-all>Remove all</button>' : ""}<button type="submit">Close</button></div></form>`;
+  };
+  dialog.addEventListener("click", (event) => {
+    const one = event.target.closest("[data-zone-remove]"), all = event.target.closest("[data-zone-remove-all]");
+    if (!one && !all) return;
+    void (async () => {
+      const ids = one ? [one.dataset.zoneRemove] : (await grenadeZoneItems()).map((i) => i.id);
+      if (ids.length) await OBR.scene.items.deleteItems(ids);
+      await draw(); refreshZonesButton();
+    })().catch((error) => setStatus(error?.message ?? "Could not remove the area.", "error"));
+  });
+  dialog.addEventListener("close", () => dialog.remove());
+  await draw();
+  dialog.showModal();
+}
+function refreshZonesButton() {
+  if (!ui.zonesBtn || playerRole !== "GM") return;
+  const n = sceneItems.filter((i) => i.metadata?.[GRENADE_ZONE_KEY]).length, label = `Grenade zones (${n})`;
+  ui.zonesBtn.title = label; ui.zonesBtn.setAttribute("aria-label", label); ui.zonesBtn.dataset.count = String(n);
+}
 async function sceneMeasure() {
   const scale = await OBR.scene.grid.getScale();
   return async (from, to) => distanceMeters(await OBR.scene.grid.getDistance(from, to), scale);
@@ -5053,6 +5116,7 @@ async function commitGrenadeThrow(prep, { option, hitIds } = {}) {
   try { await pushDebugEntry(`${prep.crit === "success" ? "🎯" : prep.crit === "failure" ? "💀" : "💥"} ${actorName} throws ${logItem.name}`, formatGrenadeDebug({ actorName, item: logItem, prep, key, overridden: key !== prep.proposed, hits, walls }), hits.length ? "success" : "info"); }
   catch (error) { console.warn("[Odyssey] Throw was saved; public log failed", error); }
   await clearGrenadeBlast();
+  if (chosen && logItem.leaveZone !== false) { try { await leaveGrenadeZone({ center: chosen.center, radiusMeters: prep.radius, item: logItem, actorName }); } catch (error) { console.warn("[Odyssey] Throw was saved; the blast area could not be drawn", error); } }
   return { summary };
 }
 
@@ -5188,6 +5252,11 @@ function bindUiEvents() {
     void syncState(true).catch((error) => {
       setStatus(error?.message ?? "Refresh failed.", "error");
     });
+  });
+
+  ui.zonesBtn?.addEventListener("click", () => {
+    if (!isEditable()) { setStatus("Only the GM can manage grenade zones.", "error"); return; }
+    void showGrenadeZones().catch((error) => setStatus(error?.message ?? "Could not open the zones.", "error"));
   });
 
   ui.scanWallsBtn?.addEventListener("click", () => {
@@ -5865,6 +5934,13 @@ OBR.onReady(async () => {
     OBR.party.onChange((players) => {
       setPartyPlayersState(players);
       scheduleRender();
+    });
+
+    // A player who may not draw asks the GM's client to leave the blast area.
+    OBR.broadcast.onMessage(GRENADE_ZONE_CHANNEL, (event) => {
+      if (playerRole !== "GM") return;
+      const zone = sanitizeZone(event?.data?.zone);
+      if (zone) void createGrenadeZoneShape(zone).catch((error) => console.warn("[Odyssey] Could not draw a player's blast area", error));
     });
 
     OBR.broadcast.onMessage(DEBUG_BROADCAST_CHANNEL, (event) => {

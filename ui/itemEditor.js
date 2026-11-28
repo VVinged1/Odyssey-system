@@ -62,6 +62,7 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
     if(form.querySelector('[data-equipment-slots]'))values.slots=[...form.querySelectorAll('[name="equipmentSlot"]:checked')].map(e=>e.value);
     values.playerRemovable=!!form.elements.playerRemovable?.checked;
     if(form.elements.electronic)values.electronic=form.elements.electronic.checked;
+    if(form.elements.leaveZone)values.leaveZone=form.elements.leaveZone.checked;
     const bonuses={attributes:{},skills:{},skillCategories:{}};
     for(const input of form.querySelectorAll('[name^="attr:"],[name^="skill:"]')) {
       const [kind,...key]=input.name.split(':');const value=Number(input.value)||0;if(value)bonuses[kind==='attr'?'attributes':'skills'][key.join(':')]=value;
@@ -82,7 +83,7 @@ export function itemEditor({existing={},type='resource',skills=[],parts=[],ammun
       if(values.subtype==='stim')html+=bonusEditor(values.bonuses,false);
       if(!values.subtype||values.subtype==='grenade') {
         const num=(name,label,value,{min=0,step=1}={})=>'<label>'+label+'<input name="'+name+'" type="number" min="'+min+'" max="999" step="'+step+'" value="'+esc(value??0)+'"></label>';
-        html+=num('blastRadius','Blast radius · m',values.blastRadius??3,{step:0.5})+num('blastDamage','Damage to Torso · 0 = none',values.blastDamage??0)+num('empStrength','EMP strength · 0 = no EMP',values.empStrength??0)+num('blastPenetration','Armor penetration',values.blastPenetration??0,{min:-99})+'<label>Effect duration · note<input name="effectDuration" maxlength="80" value="'+esc(values.effectDuration||'')+'" placeholder="e.g. 3 rounds"></label>'+'<p class="cp-muted">Thrown at a spot on the map; everyone in the radius is hit: 100% in the inner third, 50% in the middle third, 25% in the outer third. Damage hits the Torso (armor reduced by penetration). Set “Use skill” above (e.g. Throwing) for the throw check, d100 + skill vs a difficulty by distance: up to 5 m none, 5–15 m d100, beyond that d100 +1 per metre over 15. Without a skill the grenade always lands on target with no criticals.</p>';
+        html+=num('blastRadius','Blast radius · m',values.blastRadius??3,{step:0.5})+num('blastDamage','Damage to Torso · 0 = none',values.blastDamage??0)+num('empStrength','EMP strength · 0 = no EMP',values.empStrength??0)+checkbox('leaveZone','Leave the blast area on the map until the GM removes it',values.leaveZone??true)+num('blastPenetration','Armor penetration',values.blastPenetration??0,{min:-99})+'<label>Effect duration · note<input name="effectDuration" maxlength="80" value="'+esc(values.effectDuration||'')+'" placeholder="e.g. 3 rounds"></label>'+'<p class="cp-muted">Thrown at a spot on the map; everyone in the radius is hit: 100% in the inner third, 50% in the middle third, 25% in the outer third. Damage hits the Torso (armor reduced by penetration). Set “Use skill” above (e.g. Throwing) for the throw check, d100 + skill vs a difficulty by distance: up to 5 m none, 5–15 m d100, beyond that d100 +1 per metre over 15. Without a skill the grenade always lands on target with no criticals.</p>';
       }
     }
     if(kind==='consumable')html+=section('durability','Critical durability (CD)',0,hpFields(),'CD '+(values.hp??1));

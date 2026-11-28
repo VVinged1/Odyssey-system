@@ -30,7 +30,7 @@ export function captureBlueprint(tracker,type,id) {
       }
     }
   } else {
-    values={};for(const key of ['kind','name','description','armor','criticalMax','playerRemovable','slots','subtype','healCritical','abilities','bonuses','blastRadius','blastDamage','blastPenetration','effectDuration','electronic','empProtection','empStrength','hp'])if(entry[key]!==undefined)values[key]=structuredClone(entry[key]);
+    values={};for(const key of ['kind','name','description','armor','criticalMax','playerRemovable','slots','subtype','healCritical','abilities','bonuses','blastRadius','blastDamage','blastPenetration','effectDuration','electronic','empProtection','empStrength','hp','leaveZone'])if(entry[key]!==undefined)values[key]=structuredClone(entry[key]);
     values.quantity=1;values.criticalDamage=0;values.slots??=[entry.slot||'any'];
     if(values.bonuses) {
       const skills={};for(const [key,value]of Object.entries(values.bonuses.skills||{})){const label=o.skillLabels[key]||key;skills[label]=(skills[label]||0)+value;}values.bonuses.skills=skills;if(values.bonuses.skillCategories){values.bonuses.skillCategories=Object.fromEntries(Object.entries(values.bonuses.skillCategories).map(([key,value])=>[o.skillLabels[key]||key,value]));}

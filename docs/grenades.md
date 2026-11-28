@@ -41,3 +41,10 @@ A GM-only **Scan walls** button (top of the panel, next to Rebuild Overlays) ope
 - The blast circle is one shape that is moved while aiming; all circle changes are serialized so fast pointer moves cannot leave extra circles.
 - The blast circle assumes Owlbear draws circle shapes from their centre; verify once in a real scene.
 - Tests: `scripts/grenade.test.mjs` (rules) and `scripts/grenade.browser.test.mjs` (full flow with the mock SDK).
+
+## Blast area left on the map
+After a detonation (not a dud) the grenade leaves its **blast area on the map**: a dashed circle, drawn on the Drawing layer as a shared scene item, so everyone sees where the grenade went off and who stands inside. Colours: blast with damage = red, EMP = blue, effect only (flash, smoke…) = grey and a bit more opaque. It is locked and does not catch clicks. It stays until the GM removes it: the GM-only **Grenade zones (N)** button (next to Scan walls) lists the areas with **Remove** and **Remove all**. A grenade can opt out with "Leave the blast area on the map…" unticked in its editor.
+
+If a player's room permissions do not allow drawing, their client asks the GM's client over a broadcast channel to draw it (the message is validated and clamped; the same area is never drawn twice).
+
+**Players get no confirmation window** after picking the spot: the throw is applied as rolled. Only the GM sees the preview (and can override the landing or the targets).

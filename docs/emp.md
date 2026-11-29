@@ -42,3 +42,6 @@ The grenade entry gets a table per module: target, module, `d100 + protection + 
 Other damage types (fire, acid, cryo, shock) and per-round effects; protection from other types; automatic expiry of the duration; EMP damage to the body of non-electronic targets (there is none).
 
 Tests: `scripts/emp.test.mjs` (rules), `scripts/empData.test.mjs` (data, templates, view), `scripts/emp.browser.test.mjs` (full flow), `scripts/empEditor.browser.test.mjs` (editor).
+
+## Implants that give armor
+An implant with **Armor above 0** and CD works like armor: its CD joins the body part's combined HP, attacks (and EMP critical hits) damage it, repair kits and healing restore it, and at 0 CD it is destroyed and gives no armor, bonuses or abilities. Regular armor absorbs a hit before such an implant does. An implant with Armor 0 keeps the old meaning: a permanent body part CD bonus that takes no damage.

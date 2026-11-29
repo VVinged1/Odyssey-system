@@ -1,3 +1,4 @@
+import {armorPooled} from './armorPool.js';
 import {normalizeRangeReduction,RANGE_BANDS} from './rangeRules.js';
 // Derived character values. Base attributes/skills are never overwritten by effects.
 export const ARMOR_TRAINING = {light_armor:'Light Armor',medium_armor:'Medium Armor',heavy_armor:'Heavy Armor',superheavy_armor:'Superheavy Armor'};
@@ -17,7 +18,7 @@ export function equipmentFits(item,partName,part) {
   const slots=Array.isArray(item.slots)?item.slots:[item.slot||'any'];
   return slots.includes('any')||slots.includes(partName)||slots.includes(part?.slot);
 }
-export function itemActive(item) { return item.quantity>0 && (item.kind==='implant' || !item.criticalMax || item.criticalDamage<item.criticalMax); }
+export function itemActive(item) { return item.quantity>0 && ((item.kind==='implant'&&!armorPooled(item)) || !item.criticalMax || item.criticalDamage<item.criticalMax); }
 export function armorSummary(o) {
   const total=(o.inventory?.items||[]).filter(i=>['armor','shield'].includes(i.kind)&&i.equippedPart&&itemActive(i)).reduce((sum,i)=>sum+i.armor,0);
   const key=total<=0?null:total<=70?'light_armor':total<=140?'medium_armor':total<=260?'heavy_armor':'superheavy_armor';
@@ -87,8 +88,8 @@ export function reconcileEquipment(tracker) {
   inv.baseArmor??={}; inv.baseMax??={};
   for(const [partName,part] of Object.entries(tracker.body)) {
     const equipped=inv.items.filter(i=>['armor','shield','implant'].includes(i.kind)&&i.equippedPart===partName);
-    const implantHp=equipped.filter(i=>i.kind==='implant'&&itemActive(i)).reduce((sum,i)=>sum+(Number(i.criticalMax)||0),0);
-    const armor=equipped.filter(i=>['armor','shield'].includes(i.kind)&&i.quantity>0);
+    const implantHp=equipped.filter(i=>i.kind==='implant'&&!armorPooled(i)&&itemActive(i)).reduce((sum,i)=>sum+(Number(i.criticalMax)||0),0);
+    const armor=equipped.filter(i=>armorPooled(i)&&i.quantity>0);
     const pool={max:armor.reduce((sum,i)=>sum+(Number(i.criticalMax)||0),0),remaining:armor.reduce((sum,i)=>sum+Math.max(0,(Number(i.criticalMax)||0)-(Number(i.criticalDamage)||0)),0)};
     inv.armorHp??={};const previous=inv.armorHp[partName]?.remaining||0;
     const hpBonus=implantHp+pool.max;
@@ -115,13 +116,13 @@ export function reconcileEquipment(tracker) {
 export function absorbEquipmentCritical(tracker,partName,critical) {
   let remaining=Math.max(0,Number(critical)||0),absorbed=0;
   const items=tracker.odyssey.inventory?.items||[];
-  for(const i of items.filter(i=>['armor','shield'].includes(i.kind)&&i.equippedPart===partName&&i.criticalMax>0&&itemActive(i)).sort((a,b)=>(a.kind==='implant')-(b.kind==='implant'))) {
+  for(const i of items.filter(i=>armorPooled(i)&&i.equippedPart===partName&&i.criticalMax>0&&itemActive(i)).sort((a,b)=>(a.kind==='implant')-(b.kind==='implant'))) {
     const amount=Math.min(remaining,i.criticalMax-i.criticalDamage);i.criticalDamage+=amount;remaining-=amount;absorbed+=amount;if(!remaining)break;
   }
   reconcileEquipment(tracker);return {remaining,absorbed};
 }
 export function armorHealth(tracker,partName) {
-  const gear=tracker.odyssey.inventory.items.filter(i=>['armor','shield'].includes(i.kind)&&i.equippedPart===partName&&i.quantity>0);
+  const gear=tracker.odyssey.inventory.items.filter(i=>armorPooled(i)&&i.equippedPart===partName&&i.quantity>0);
   return {max:gear.reduce((sum,i)=>sum+i.criticalMax,0),remaining:gear.reduce((sum,i)=>sum+i.criticalMax-i.criticalDamage,0)};
 }
 export function partWounds(tracker,partName){
@@ -165,7 +166,7 @@ export function setCombinedPartHp(tracker,partName,value) {
   if(delta>0) {
     const pool=armorHealth(tracker,partName),bodyCurrent=Math.max(0,part.current-pool.remaining),bodyMax=Math.max(0,part.max-pool.max);
     let repair=Math.max(0,delta-Math.max(0,bodyMax-bodyCurrent));
-    for(const i of tracker.odyssey.inventory.items.filter(i=>['armor','shield'].includes(i.kind)&&i.equippedPart===partName&&i.quantity>0)) {
+    for(const i of tracker.odyssey.inventory.items.filter(i=>armorPooled(i)&&i.equippedPart===partName&&i.quantity>0)) {
       const heal=Math.min(repair,i.criticalDamage);i.criticalDamage-=heal;repair-=heal;
     }
     reconcileEquipment(tracker);
@@ -176,7 +177,7 @@ export function useItemOnTracker(target,item,partName,effectId) {
   if(item.subtype==='grenade')throw new Error('Throw grenades with the Throw action.');
   if(item.subtype==='stim'){target.odyssey.effects??=[];if(target.odyssey.effects.length>=100)throw new Error('Too many active effects.');target.odyssey.effects.push({id:effectId,name:item.name,bonuses:normalizeBonuses(item.bonuses)});return;}
   if(item.subtype==='repairkit') {
-    const gear=target.odyssey.inventory.items.find(i=>i.id===partName&&['armor','shield'].includes(i.kind)&&i.quantity>0);
+    const gear=target.odyssey.inventory.items.find(i=>i.id===partName&&armorPooled(i)&&i.quantity>0);
     if(!gear||!gear.criticalDamage)throw new Error('Choose damaged armor from inventory.');
     if(!item.healCritical)throw new Error('Repair amount must be greater than zero.');
     let repaired=gear;

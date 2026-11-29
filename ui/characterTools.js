@@ -1,3 +1,4 @@
+import {armorPooled} from '../armorPool.js';
 import {itemUseRequirement} from '../itemUse.js';
 import {installDescriptions} from './descriptions.js';
 import {createCampaignPoolStore} from '../campaignPoolStore.js';
@@ -226,7 +227,7 @@ export function installCharacterTools(host) {
       const targets=host.getTokens().filter(t=>getRole()==='GM'||t.visible!==false);
       const partsFor=target=>Object.entries(host.tracker(target).body).filter(([,p])=>getRole()==='GM'||!p.hidden).map(([k,p])=>[k,p.label||k]);
       const fields=[{name:'target',label:'Target',value:'',options:[['','Self'],...targets.filter(t=>t.id!==tokenId).map(t=>[t.id,t.name||t.id])]}];
-      const repairOptions=target=>host.tracker(target).odyssey.inventory.items.filter(i=>['armor','shield'].includes(i.kind)&&i.quantity>0&&i.criticalDamage>0&&(getRole()==='GM'||!i.equippedPart||!host.tracker(target).body[i.equippedPart]?.hidden)).map(i=>[i.id,i.name+' · CD '+(i.criticalMax-i.criticalDamage)+'/'+i.criticalMax+(i.equippedPart?' · equipped':' · inventory')]);
+      const repairOptions=target=>host.tracker(target).odyssey.inventory.items.filter(i=>armorPooled(i)&&i.quantity>0&&i.criticalDamage>0&&(getRole()==='GM'||!i.equippedPart||!host.tracker(target).body[i.equippedPart]?.hidden)).map(i=>[i.id,i.name+' · CD '+(i.criticalMax-i.criticalDamage)+'/'+i.criticalMax+(i.equippedPart?' · equipped':' · inventory')]);
       if(item.subtype==='repairkit')fields.push({name:'gear',label:'Armor in inventory',options:[['','Choose damaged armor'],...repairOptions(token)]});
       else if(item.subtype!=='stim')fields.push({name:'part',label:'Body part',options:partsFor(token)});
       const value=await formDialog('Use '+item.name,fields,{submitLabel:'Use item',onChange:(form,event)=>{

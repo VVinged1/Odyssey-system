@@ -393,6 +393,9 @@ var require_events = __commonJS({
   }
 });
 
+// armorPool.js
+var armorPooled = (item) => ["armor", "shield"].includes(item?.kind) || item?.kind === "implant" && Number(item.armor) > 0 && Number(item.criticalMax) > 0;
+
 // rangeRules.js
 var WEAPON_CATEGORIES = [["", "Unclassified"], ["pistol", "Pistol"], ["smg", "SMG"], ["shotgun", "Shotgun"], ["assault", "Assault rifle / machine gun"], ["sniper", "Sniper rifle"]];
 var normalizeWeaponCategory = (value) => WEAPON_CATEGORIES.some(([key]) => key === value) ? value : "";
@@ -417,7 +420,7 @@ function normalizeEffects(raw) {
   return (Array.isArray(raw) ? raw : []).slice(0, 100).filter((e) => e && typeof e.id === "string" && !seen.has(e.id) && seen.add(e.id)).map((e) => ({ id: e.id.slice(0, 120), name: String(e.name || "Effect").slice(0, 120), bonuses: normalizeBonuses(e.bonuses), ...e.duration ? { duration: String(e.duration).slice(0, 80) } : {}, ...e.sourceItemId ? { sourceItemId: String(e.sourceItemId).slice(0, 120) } : {} }));
 }
 function itemActive(item) {
-  return item.quantity > 0 && (item.kind === "implant" || !item.criticalMax || item.criticalDamage < item.criticalMax);
+  return item.quantity > 0 && (item.kind === "implant" && !armorPooled(item) || !item.criticalMax || item.criticalDamage < item.criticalMax);
 }
 function reconcileEquipment(tracker) {
   const inv = tracker.odyssey.inventory;
@@ -426,8 +429,8 @@ function reconcileEquipment(tracker) {
   inv.baseMax ?? (inv.baseMax = {});
   for (const [partName, part] of Object.entries(tracker.body)) {
     const equipped = inv.items.filter((i) => ["armor", "shield", "implant"].includes(i.kind) && i.equippedPart === partName);
-    const implantHp = equipped.filter((i) => i.kind === "implant" && itemActive(i)).reduce((sum, i) => sum + (Number(i.criticalMax) || 0), 0);
-    const armor = equipped.filter((i) => ["armor", "shield"].includes(i.kind) && i.quantity > 0);
+    const implantHp = equipped.filter((i) => i.kind === "implant" && !armorPooled(i) && itemActive(i)).reduce((sum, i) => sum + (Number(i.criticalMax) || 0), 0);
+    const armor = equipped.filter((i) => armorPooled(i) && i.quantity > 0);
     const pool = { max: armor.reduce((sum, i) => sum + (Number(i.criticalMax) || 0), 0), remaining: armor.reduce((sum, i) => sum + Math.max(0, (Number(i.criticalMax) || 0) - (Number(i.criticalDamage) || 0)), 0) };
     inv.armorHp ?? (inv.armorHp = {});
     const previous = inv.armorHp[partName]?.remaining || 0;
@@ -458,7 +461,7 @@ function reconcileEquipment(tracker) {
 function absorbEquipmentCritical(tracker, partName, critical) {
   let remaining = Math.max(0, Number(critical) || 0), absorbed = 0;
   const items = tracker.odyssey.inventory?.items || [];
-  for (const i of items.filter((i2) => ["armor", "shield"].includes(i2.kind) && i2.equippedPart === partName && i2.criticalMax > 0 && itemActive(i2)).sort((a, b) => (a.kind === "implant") - (b.kind === "implant"))) {
+  for (const i of items.filter((i2) => armorPooled(i2) && i2.equippedPart === partName && i2.criticalMax > 0 && itemActive(i2)).sort((a, b) => (a.kind === "implant") - (b.kind === "implant"))) {
     const amount = Math.min(remaining, i.criticalMax - i.criticalDamage);
     i.criticalDamage += amount;
     remaining -= amount;
@@ -469,7 +472,7 @@ function absorbEquipmentCritical(tracker, partName, critical) {
   return { remaining, absorbed };
 }
 function armorHealth(tracker, partName) {
-  const gear = tracker.odyssey.inventory.items.filter((i) => ["armor", "shield"].includes(i.kind) && i.equippedPart === partName && i.quantity > 0);
+  const gear = tracker.odyssey.inventory.items.filter((i) => armorPooled(i) && i.equippedPart === partName && i.quantity > 0);
   return { max: gear.reduce((sum, i) => sum + i.criticalMax, 0), remaining: gear.reduce((sum, i) => sum + i.criticalMax - i.criticalDamage, 0) };
 }
 function setCombinedPartMax(tracker, partName, value) {
@@ -489,7 +492,7 @@ function setCombinedPartHp(tracker, partName, value) {
   if (delta > 0) {
     const pool = armorHealth(tracker, partName), bodyCurrent = Math.max(0, part.current - pool.remaining), bodyMax = Math.max(0, part.max - pool.max);
     let repair = Math.max(0, delta - Math.max(0, bodyMax - bodyCurrent));
-    for (const i of tracker.odyssey.inventory.items.filter((i2) => ["armor", "shield"].includes(i2.kind) && i2.equippedPart === partName && i2.quantity > 0)) {
+    for (const i of tracker.odyssey.inventory.items.filter((i2) => armorPooled(i2) && i2.equippedPart === partName && i2.quantity > 0)) {
       const heal = Math.min(repair, i.criticalDamage);
       i.criticalDamage -= heal;
       repair -= heal;

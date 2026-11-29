@@ -120,12 +120,21 @@ test('Equipment, resource and stim bonuses derive skill levels without rewriting
  t.odyssey.effects=[];assert.equal(effectiveOdyssey(t.odyssey).attributes.Perception,3);unequipItem(t,'eye',true);assert.equal(effectiveOdyssey(t.odyssey).skills['implant:eye:vision'],undefined);
 });
 test('Implant critical capacity belongs to the body part and cannot heal by toggling',()=>{
- let t=sanitize(legacy());saveInventoryEntry(t,null,{kind:'implant',name:'Arm frame',quantity:1,armor:50,criticalMax:4,slot:'any'},'frame');t=sanitize(t);
+ let t=sanitize(legacy());saveInventoryEntry(t,null,{kind:'implant',name:'Arm frame',quantity:1,armor:0,criticalMax:4,slot:'any'},'frame');t=sanitize(t);
  const before=t.body.Torso.current;equipItem(t,'frame','Torso');assert.equal(t.body.Torso.max,7);assert.equal(t.body.Torso.current,before);
  t=sanitize(sanitize(t));assert.equal(t.body.Torso.max,7);assert.equal(effectiveOdyssey(t.odyssey).armorSummary.total,0);
  const damage=absorbEquipmentCritical(t,'Torso',2);assert.equal(damage.remaining,2);assert.equal(t.odyssey.inventory.items[0].criticalDamage,0);
  assert.throws(()=>unequipItem(t,'frame',false),/Only the GM/);unequipItem(t,'frame',true);assert.equal(t.body.Torso.max,3);equipItem(t,'frame','Torso');assert.equal(t.body.Torso.current,before);
  t.odyssey.inventory.items[0].playerRemovable=true;unequipItem(t,'frame',false);assert.equal(t.body.Torso.max,3);
+});
+test('Implants that give armor share armor CD: attacks damage them, the part HP follows, and a destroyed one stops working',()=>{
+ let t=sanitize(legacy());saveInventoryEntry(t,null,{kind:'implant',name:'Plated frame',quantity:1,armor:5,criticalMax:4,slot:'any',bonuses:{attributes:{Strength:2},skills:{}}},'plate');t=sanitize(t);
+ const base=t.body.Torso.armor;equipItem(t,'plate','Torso');const hp=t.body.Torso.max;assert.equal(hp,7);assert.equal(t.body.Torso.armor,base+5);assert.equal(effectiveOdyssey(t.odyssey).attributes.Strength,17);
+ let hit=absorbEquipmentCritical(t,'Torso',3);assert.deepEqual([hit.absorbed,hit.remaining],[3,0]);const item=t.odyssey.inventory.items.find(i=>i.id==='plate');assert.equal(item.criticalDamage,3);assert.equal(t.body.Torso.max,7);
+ hit=absorbEquipmentCritical(t,'Torso',2);assert.deepEqual([hit.absorbed,hit.remaining],[1,1]);assert.equal(t.body.Torso.armor,base);assert.equal(effectiveOdyssey(t.odyssey).attributes.Strength,15);
+ setCombinedPartHp(t,'Torso',t.body.Torso.max);assert.equal(item.criticalDamage,0);assert.equal(t.body.Torso.armor,base+5);
+ const armor=t.odyssey.inventory.items.length;saveInventoryEntry(t,null,{kind:'armor',name:'Vest',quantity:1,armor:2,criticalMax:1,slot:'any'},'vest');t=sanitize(t);equipItem(t,'vest','Torso');
+ hit=absorbEquipmentCritical(t,'Torso',1);assert.equal(hit.absorbed,1);assert.equal(t.odyssey.inventory.items.find(i=>i.id==='vest').criticalDamage,1);assert.equal(t.odyssey.inventory.items.find(i=>i.id==='plate').criticalDamage,0);
 });
 test('Armor thresholds count only worn armor; training level one removes penalties',()=>{
  for(const [armor,key,agility] of [[70,'light_armor',-1],[71,'medium_armor',-2],[140,'medium_armor',-2],[141,'heavy_armor',-4],[260,'heavy_armor',-4],[261,'superheavy_armor',-4],[350,'superheavy_armor',-4]]) {

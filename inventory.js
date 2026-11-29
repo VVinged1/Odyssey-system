@@ -1,3 +1,4 @@
+import {armorPooled} from './armorPool.js';
 import {mergeInventoryStacks} from './itemGroups.js';
 import {normalizeWeaponCategory,normalizeRangeReduction} from './rangeRules.js';
 import { normalizeBonuses, reconcileEquipment, equipmentFits } from "./characterRules.js";
@@ -149,7 +150,7 @@ export function unequipItem(tracker,id,gm=true) {
   if(item.kind==='implant'&&!gm&&!item.playerRemovable)throw new Error('Only the GM can remove this implant.');
   const part=tracker.body[item.equippedPart],inv=tracker.odyssey.inventory;
   if(part&&Object.hasOwn(inv.baseArmor||{},item.equippedPart)) {
-    const expected=inv.baseArmor[item.equippedPart]+inv.items.filter(i=>i.equippedPart===item.equippedPart&&['armor','shield','implant'].includes(i.kind)&&i.quantity>0&&(i.kind==='implant'||!i.criticalMax||i.criticalDamage<i.criticalMax)).reduce((sum,i)=>sum+i.armor,0);
+    const expected=inv.baseArmor[item.equippedPart]+inv.items.filter(i=>i.equippedPart===item.equippedPart&&['armor','shield','implant'].includes(i.kind)&&i.quantity>0&&((i.kind==='implant'&&!armorPooled(i))||!i.criticalMax||i.criticalDamage<i.criticalMax)).reduce((sum,i)=>sum+i.armor,0);
     if(part.armor!==expected)inv.baseArmor[item.equippedPart]=part.armor;
   }
   item.equippedPart='';tracker.odyssey.effects=(tracker.odyssey.effects||[]).filter(e=>e.sourceItemId!==id);reconcileEquipment(tracker);

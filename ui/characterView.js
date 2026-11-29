@@ -1,3 +1,4 @@
+import {armorPooled} from '../armorPool.js';
 import {groupNamedItems} from '../itemGroups.js';
 import {activeImplantAbilities} from '../implantAbilities.js';
 import {descriptionButton} from './descriptions.js';
@@ -33,7 +34,7 @@ export function inventoryView(tracker,gm,recipients=[]) {
   // GM: "Restore system" brings an offline module back; "Repair system" also repairs all its critical damage (needed for a burned-out one).
   const restoreBtn=(type,id,m)=>{
     if(!gm)return '';
-    const armor=['armor','shield'].includes(m.kind),damaged=m.offline==='burned'||(!armor&&(m.hpDamage||0)>0);
+    const armor=armorPooled(m),damaged=m.offline==='burned'||(!armor&&(m.hpDamage||0)>0);
     const button=(label,repair)=>'<button type="button" data-od-action="emp-restore"'+(repair?' data-repair="1"':'')+' data-entry-type="'+type+'" data-id="'+esc(id)+'">'+label+'</button>';
     return (m.offline==='offline'?button('Restore system',false):'')+(damaged?button('Repair system',true):'');
   };
@@ -41,7 +42,7 @@ export function inventoryView(tracker,gm,recipients=[]) {
   const canGive=recipients.length>0;
   const grip=(type,id)=>!canGive?'':'<span class="od-grip" role="img" data-give-drag="'+type+'" data-id="'+esc(id)+'" title="Drag onto a character to give" aria-label="Drag onto a character to give"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"></path></svg></span>';
   const renderItem=i=>{
-    const equipment=['armor','shield','implant'].includes(i.kind),broken=i.kind!=='implant'&&i.criticalMax>0&&i.criticalDamage>=i.criticalMax;
+    const equipment=['armor','shield','implant'].includes(i.kind),broken=armorPooled(i)&&i.criticalMax>0&&i.criticalDamage>=i.criticalMax;
     const usable=['consumable','medical'].includes(i.kind),subtype=i.kind==='medical'?'medkit':i.subtype;
     let controls='';
     if(equipment) {
@@ -56,7 +57,7 @@ export function inventoryView(tracker,gm,recipients=[]) {
     // Usable items are used by clicking the card (like skills); equipment keeps its slot controls.
     const action=usable&&!equipment?(subtype==='grenade'?'throw-grenade':'use-item'):'',verb=subtype==='grenade'?'throw':'use';
     const cardAttrs=action?' role="button" tabindex="0" aria-label="'+(verb==='throw'?'Throw ':'Use ')+esc(i.name)+'"'+(i.quantity?' data-od-action="'+action+'" data-id="'+esc(i.id)+'" title="Click to '+verb+'"':' aria-disabled="true" title="None left"'):'';
-    return '<article class="cp-card'+(action?' od-item-usable'+(i.quantity?'':' is-empty'):'')+'"'+cardAttrs+'><div class="cp-row">'+(i.equippedPart||!i.quantity?'':grip('item',i.id))+'<b>'+esc(i.name)+'</b><span class="cp-pill">'+esc(usable?subtype:i.kind)+'</span><span class="cp-pill">×'+i.quantity+'</span>'+(i.armor?'<span class="cp-pill">Armor '+i.armor+'</span>':'')+(i.kind==='implant'&&i.criticalMax?'<span class="cp-pill" title="Body part critical durability bonus">Body CD +'+i.criticalMax+'</span>':i.criticalMax?'<span class="cp-pill '+(broken?'bad':'')+'" title="Critical durability">CD '+(i.criticalMax-i.criticalDamage)+'/'+i.criticalMax+'</span>':'')+(usable&&subtype==='grenade'&&i.blastRadius?'<span class="cp-pill">'+(i.cloud?(i.cloud==='gas'?'Gas':'Smoke')+' cloud · ':'')+'Blast '+i.blastRadius+' m'+(i.blastDamage?' · DMG '+i.blastDamage:'')+(i.effectDuration?' · '+esc(i.effectDuration):'')+'</span>':'')+(usable&&i.useSkill?'<span class="cp-pill">Use: '+esc(i.useSkill)+'</span>':'')+empPills(i)+descriptionButton(i.name,i.description)+restoreBtn('item',i.id,i)+edit('item',i.id)+'</div>'+(bonusText(i.bonuses)?'<p class="cp-muted">'+esc(bonusText(i.bonuses))+'</p>':'')+'<div class="cp-row">'+controls+'</div></article>';
+    return '<article class="cp-card'+(action?' od-item-usable'+(i.quantity?'':' is-empty'):'')+'"'+cardAttrs+'><div class="cp-row">'+(i.equippedPart||!i.quantity?'':grip('item',i.id))+'<b>'+esc(i.name)+'</b><span class="cp-pill">'+esc(usable?subtype:i.kind)+'</span><span class="cp-pill">×'+i.quantity+'</span>'+(i.armor?'<span class="cp-pill">Armor '+i.armor+'</span>':'')+(i.kind==='implant'&&!armorPooled(i)&&i.criticalMax?'<span class="cp-pill" title="Body part critical durability bonus">Body CD +'+i.criticalMax+'</span>':i.criticalMax?'<span class="cp-pill '+(broken?'bad':'')+'" title="Critical durability">CD '+(i.criticalMax-i.criticalDamage)+'/'+i.criticalMax+'</span>':'')+(usable&&subtype==='grenade'&&i.blastRadius?'<span class="cp-pill">'+(i.cloud?(i.cloud==='gas'?'Gas':'Smoke')+' cloud · ':'')+'Blast '+i.blastRadius+' m'+(i.blastDamage?' · DMG '+i.blastDamage:'')+(i.effectDuration?' · '+esc(i.effectDuration):'')+'</span>':'')+(usable&&i.useSkill?'<span class="cp-pill">Use: '+esc(i.useSkill)+'</span>':'')+empPills(i)+descriptionButton(i.name,i.description)+restoreBtn('item',i.id,i)+edit('item',i.id)+'</div>'+(bonusText(i.bonuses)?'<p class="cp-muted">'+esc(bonusText(i.bonuses))+'</p>':'')+'<div class="cp-row">'+controls+'</div></article>';
 
   };
   const abilities=activeImplantAbilities(o).map(({item,ability,key})=>'<article class="cp-card cp-row"><b>'+esc(ability.name)+'</b><span class="cp-muted">'+esc(item.name)+'</span>'+descriptionButton(ability.name,ability.description)+(ability.kind==='attack'?'<span class="cp-pill">DMG '+ability.damage+' · '+esc(ability.skill)+'</span><button type="button" data-od-action="implant-attack" data-key="'+esc(key)+'">Prepare attack</button>':'<button type="button" data-od-action="activate-implant" data-id="'+esc(item.id)+'" data-ability-id="'+esc(ability.id)+'" '+((o.effects||[]).some(e=>e.id==='implant-effect:'+item.id+':'+ability.id)?'disabled':'')+'>Activate bonuses</button>')+'</article>').join('');

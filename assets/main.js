@@ -393,6 +393,9 @@ var require_events = __commonJS({
   }
 });
 
+// armorPool.js
+var armorPooled = (item) => ["armor", "shield"].includes(item?.kind) || item?.kind === "implant" && Number(item.armor) > 0 && Number(item.criticalMax) > 0;
+
 // rangeRules.js
 var WEAPON_CATEGORIES = [["", "Unclassified"], ["pistol", "Pistol"], ["smg", "SMG"], ["shotgun", "Shotgun"], ["assault", "Assault rifle / machine gun"], ["sniper", "Sniper rifle"]];
 var normalizeWeaponCategory = (value) => WEAPON_CATEGORIES.some(([key]) => key === value) ? value : "";
@@ -446,7 +449,7 @@ function equipmentFits(item, partName, part) {
   return slots.includes("any") || slots.includes(partName) || slots.includes(part?.slot);
 }
 function itemActive(item) {
-  return item.quantity > 0 && (item.kind === "implant" || !item.criticalMax || item.criticalDamage < item.criticalMax);
+  return item.quantity > 0 && (item.kind === "implant" && !armorPooled(item) || !item.criticalMax || item.criticalDamage < item.criticalMax);
 }
 function armorSummary(o) {
   const total = (o.inventory?.items || []).filter((i) => ["armor", "shield"].includes(i.kind) && i.equippedPart && itemActive(i)).reduce((sum, i) => sum + i.armor, 0);
@@ -552,8 +555,8 @@ function reconcileEquipment(tracker) {
   inv.baseMax ?? (inv.baseMax = {});
   for (const [partName, part] of Object.entries(tracker.body)) {
     const equipped = inv.items.filter((i) => ["armor", "shield", "implant"].includes(i.kind) && i.equippedPart === partName);
-    const implantHp = equipped.filter((i) => i.kind === "implant" && itemActive(i)).reduce((sum, i) => sum + (Number(i.criticalMax) || 0), 0);
-    const armor = equipped.filter((i) => ["armor", "shield"].includes(i.kind) && i.quantity > 0);
+    const implantHp = equipped.filter((i) => i.kind === "implant" && !armorPooled(i) && itemActive(i)).reduce((sum, i) => sum + (Number(i.criticalMax) || 0), 0);
+    const armor = equipped.filter((i) => armorPooled(i) && i.quantity > 0);
     const pool = { max: armor.reduce((sum, i) => sum + (Number(i.criticalMax) || 0), 0), remaining: armor.reduce((sum, i) => sum + Math.max(0, (Number(i.criticalMax) || 0) - (Number(i.criticalDamage) || 0)), 0) };
     inv.armorHp ?? (inv.armorHp = {});
     const previous = inv.armorHp[partName]?.remaining || 0;
@@ -584,7 +587,7 @@ function reconcileEquipment(tracker) {
 function absorbEquipmentCritical(tracker, partName, critical) {
   let remaining = Math.max(0, Number(critical) || 0), absorbed = 0;
   const items = tracker.odyssey.inventory?.items || [];
-  for (const i of items.filter((i2) => ["armor", "shield"].includes(i2.kind) && i2.equippedPart === partName && i2.criticalMax > 0 && itemActive(i2)).sort((a, b) => (a.kind === "implant") - (b.kind === "implant"))) {
+  for (const i of items.filter((i2) => armorPooled(i2) && i2.equippedPart === partName && i2.criticalMax > 0 && itemActive(i2)).sort((a, b) => (a.kind === "implant") - (b.kind === "implant"))) {
     const amount = Math.min(remaining, i.criticalMax - i.criticalDamage);
     i.criticalDamage += amount;
     remaining -= amount;
@@ -595,7 +598,7 @@ function absorbEquipmentCritical(tracker, partName, critical) {
   return { remaining, absorbed };
 }
 function armorHealth(tracker, partName) {
-  const gear = tracker.odyssey.inventory.items.filter((i) => ["armor", "shield"].includes(i.kind) && i.equippedPart === partName && i.quantity > 0);
+  const gear = tracker.odyssey.inventory.items.filter((i) => armorPooled(i) && i.equippedPart === partName && i.quantity > 0);
   return { max: gear.reduce((sum, i) => sum + i.criticalMax, 0), remaining: gear.reduce((sum, i) => sum + i.criticalMax - i.criticalDamage, 0) };
 }
 function partWounds(tracker, partName) {
@@ -650,7 +653,7 @@ function setCombinedPartHp(tracker, partName, value) {
   if (delta > 0) {
     const pool = armorHealth(tracker, partName), bodyCurrent = Math.max(0, part.current - pool.remaining), bodyMax = Math.max(0, part.max - pool.max);
     let repair = Math.max(0, delta - Math.max(0, bodyMax - bodyCurrent));
-    for (const i of tracker.odyssey.inventory.items.filter((i2) => ["armor", "shield"].includes(i2.kind) && i2.equippedPart === partName && i2.quantity > 0)) {
+    for (const i of tracker.odyssey.inventory.items.filter((i2) => armorPooled(i2) && i2.equippedPart === partName && i2.quantity > 0)) {
       const heal = Math.min(repair, i.criticalDamage);
       i.criticalDamage -= heal;
       repair -= heal;
@@ -669,7 +672,7 @@ function useItemOnTracker(target, item, partName, effectId) {
     return;
   }
   if (item.subtype === "repairkit") {
-    const gear = target.odyssey.inventory.items.find((i) => i.id === partName && ["armor", "shield"].includes(i.kind) && i.quantity > 0);
+    const gear = target.odyssey.inventory.items.find((i) => i.id === partName && armorPooled(i) && i.quantity > 0);
     if (!gear || !gear.criticalDamage) throw new Error("Choose damaged armor from inventory.");
     if (!item.healCritical) throw new Error("Repair amount must be greater than zero.");
     let repaired = gear;
@@ -882,9 +885,9 @@ function rollEmpCheck({ protection = 0, shield = 0, strength = 0, factor = 1, ra
   const crits = resisted ? 0 : Math.max(critsFromMargin(margin), protectionRoll <= 5 ? 2 : 0);
   return { protectionRoll, pulseRoll, protectionTotal, pulseTotal, margin, crits, outcome: resisted ? "resisted" : "offline", critical: protectionRoll >= 95 ? "success" : protectionRoll <= 5 ? "failure" : "" };
 }
-var moduleHp = (ref) => ["armor", "shield"].includes(ref?.kind) ? { max: Number(ref.criticalMax) || 0, damage: Number(ref.criticalDamage) || 0 } : { max: Number(ref?.hp) || 0, damage: Number(ref?.hpDamage) || 0 };
+var moduleHp = (ref) => armorPooled(ref) ? { max: Number(ref.criticalMax) || 0, damage: Number(ref.criticalDamage) || 0 } : { max: Number(ref?.hp) || 0, damage: Number(ref?.hpDamage) || 0 };
 var setHpDamage = (ref, value) => {
-  if (["armor", "shield"].includes(ref.kind)) ref.criticalDamage = value;
+  if (armorPooled(ref)) ref.criticalDamage = value;
   else ref.hpDamage = value;
 };
 function electronicModules(odyssey) {
@@ -1162,7 +1165,7 @@ function unequipItem(tracker, id, gm = true) {
   if (item.kind === "implant" && !gm && !item.playerRemovable) throw new Error("Only the GM can remove this implant.");
   const part = tracker.body[item.equippedPart], inv = tracker.odyssey.inventory;
   if (part && Object.hasOwn(inv.baseArmor || {}, item.equippedPart)) {
-    const expected = inv.baseArmor[item.equippedPart] + inv.items.filter((i) => i.equippedPart === item.equippedPart && ["armor", "shield", "implant"].includes(i.kind) && i.quantity > 0 && (i.kind === "implant" || !i.criticalMax || i.criticalDamage < i.criticalMax)).reduce((sum, i) => sum + i.armor, 0);
+    const expected = inv.baseArmor[item.equippedPart] + inv.items.filter((i) => i.equippedPart === item.equippedPart && ["armor", "shield", "implant"].includes(i.kind) && i.quantity > 0 && (i.kind === "implant" && !armorPooled(i) || !i.criticalMax || i.criticalDamage < i.criticalMax)).reduce((sum, i) => sum + i.armor, 0);
     if (part.armor !== expected) inv.baseArmor[item.equippedPart] = part.armor;
   }
   item.equippedPart = "";
@@ -6976,14 +6979,14 @@ function inventoryView(tracker, gm, recipients = []) {
   };
   const restoreBtn = (type, id, m) => {
     if (!gm) return "";
-    const armor = ["armor", "shield"].includes(m.kind), damaged = m.offline === "burned" || !armor && (m.hpDamage || 0) > 0;
+    const armor = armorPooled(m), damaged = m.offline === "burned" || !armor && (m.hpDamage || 0) > 0;
     const button = (label, repair) => '<button type="button" data-od-action="emp-restore"' + (repair ? ' data-repair="1"' : "") + ' data-entry-type="' + type + '" data-id="' + esc2(id) + '">' + label + "</button>";
     return (m.offline === "offline" ? button("Restore system", false) : "") + (damaged ? button("Repair system", true) : "");
   };
   const canGive = recipients.length > 0;
   const grip = (type, id) => !canGive ? "" : '<span class="od-grip" role="img" data-give-drag="' + type + '" data-id="' + esc2(id) + '" title="Drag onto a character to give" aria-label="Drag onto a character to give"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01"></path></svg></span>';
   const renderItem = (i) => {
-    const equipment = ["armor", "shield", "implant"].includes(i.kind), broken = i.kind !== "implant" && i.criticalMax > 0 && i.criticalDamage >= i.criticalMax;
+    const equipment = ["armor", "shield", "implant"].includes(i.kind), broken = armorPooled(i) && i.criticalMax > 0 && i.criticalDamage >= i.criticalMax;
     const usable = ["consumable", "medical"].includes(i.kind), subtype = i.kind === "medical" ? "medkit" : i.subtype;
     let controls = "";
     if (equipment) {
@@ -6997,7 +7000,7 @@ function inventoryView(tracker, gm, recipients = []) {
     }
     const action = usable && !equipment ? subtype === "grenade" ? "throw-grenade" : "use-item" : "", verb = subtype === "grenade" ? "throw" : "use";
     const cardAttrs = action ? ' role="button" tabindex="0" aria-label="' + (verb === "throw" ? "Throw " : "Use ") + esc2(i.name) + '"' + (i.quantity ? ' data-od-action="' + action + '" data-id="' + esc2(i.id) + '" title="Click to ' + verb + '"' : ' aria-disabled="true" title="None left"') : "";
-    return '<article class="cp-card' + (action ? " od-item-usable" + (i.quantity ? "" : " is-empty") : "") + '"' + cardAttrs + '><div class="cp-row">' + (i.equippedPart || !i.quantity ? "" : grip("item", i.id)) + "<b>" + esc2(i.name) + '</b><span class="cp-pill">' + esc2(usable ? subtype : i.kind) + '</span><span class="cp-pill">\xD7' + i.quantity + "</span>" + (i.armor ? '<span class="cp-pill">Armor ' + i.armor + "</span>" : "") + (i.kind === "implant" && i.criticalMax ? '<span class="cp-pill" title="Body part critical durability bonus">Body CD +' + i.criticalMax + "</span>" : i.criticalMax ? '<span class="cp-pill ' + (broken ? "bad" : "") + '" title="Critical durability">CD ' + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + "</span>" : "") + (usable && subtype === "grenade" && i.blastRadius ? '<span class="cp-pill">' + (i.cloud ? (i.cloud === "gas" ? "Gas" : "Smoke") + " cloud \xB7 " : "") + "Blast " + i.blastRadius + " m" + (i.blastDamage ? " \xB7 DMG " + i.blastDamage : "") + (i.effectDuration ? " \xB7 " + esc2(i.effectDuration) : "") + "</span>" : "") + (usable && i.useSkill ? '<span class="cp-pill">Use: ' + esc2(i.useSkill) + "</span>" : "") + empPills(i) + descriptionButton(i.name, i.description) + restoreBtn("item", i.id, i) + edit("item", i.id) + "</div>" + (bonusText(i.bonuses) ? '<p class="cp-muted">' + esc2(bonusText(i.bonuses)) + "</p>" : "") + '<div class="cp-row">' + controls + "</div></article>";
+    return '<article class="cp-card' + (action ? " od-item-usable" + (i.quantity ? "" : " is-empty") : "") + '"' + cardAttrs + '><div class="cp-row">' + (i.equippedPart || !i.quantity ? "" : grip("item", i.id)) + "<b>" + esc2(i.name) + '</b><span class="cp-pill">' + esc2(usable ? subtype : i.kind) + '</span><span class="cp-pill">\xD7' + i.quantity + "</span>" + (i.armor ? '<span class="cp-pill">Armor ' + i.armor + "</span>" : "") + (i.kind === "implant" && !armorPooled(i) && i.criticalMax ? '<span class="cp-pill" title="Body part critical durability bonus">Body CD +' + i.criticalMax + "</span>" : i.criticalMax ? '<span class="cp-pill ' + (broken ? "bad" : "") + '" title="Critical durability">CD ' + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + "</span>" : "") + (usable && subtype === "grenade" && i.blastRadius ? '<span class="cp-pill">' + (i.cloud ? (i.cloud === "gas" ? "Gas" : "Smoke") + " cloud \xB7 " : "") + "Blast " + i.blastRadius + " m" + (i.blastDamage ? " \xB7 DMG " + i.blastDamage : "") + (i.effectDuration ? " \xB7 " + esc2(i.effectDuration) : "") + "</span>" : "") + (usable && i.useSkill ? '<span class="cp-pill">Use: ' + esc2(i.useSkill) + "</span>" : "") + empPills(i) + descriptionButton(i.name, i.description) + restoreBtn("item", i.id, i) + edit("item", i.id) + "</div>" + (bonusText(i.bonuses) ? '<p class="cp-muted">' + esc2(bonusText(i.bonuses)) + "</p>" : "") + '<div class="cp-row">' + controls + "</div></article>";
   };
   const abilities = activeImplantAbilities(o).map(({ item, ability, key }) => '<article class="cp-card cp-row"><b>' + esc2(ability.name) + '</b><span class="cp-muted">' + esc2(item.name) + "</span>" + descriptionButton(ability.name, ability.description) + (ability.kind === "attack" ? '<span class="cp-pill">DMG ' + ability.damage + " \xB7 " + esc2(ability.skill) + '</span><button type="button" data-od-action="implant-attack" data-key="' + esc2(key) + '">Prepare attack</button>' : '<button type="button" data-od-action="activate-implant" data-id="' + esc2(item.id) + '" data-ability-id="' + esc2(ability.id) + '" ' + ((o.effects || []).some((e) => e.id === "implant-effect:" + item.id + ":" + ability.id) ? "disabled" : "") + ">Activate bonuses</button>") + "</article>").join("");
   const equippedItems = inv.items.filter((i) => i.equippedPart).map(renderItem).join("");
@@ -7628,7 +7631,7 @@ function itemEditor({ existing = {}, type = "resource", skills = [], parts = [],
       } else html += field("damage", "Damage", values.damage ?? 0, "number");
     }
     if (["armor", "shield", "implant"].includes(kind)) {
-      html += field("armor", "Armor", values.armor ?? 0, "number") + field("criticalMax", kind === "implant" ? "Body part CD bonus" : "CD", values.criticalMax ?? 1, "number") + (kind === "implant" ? "" : field("criticalDamage", "CD taken", values.criticalDamage ?? 0, "number")) + (kind === "implant" ? '<p class="cp-muted">Body part CD bonus: adds to the critical durability (CD) of the body part it is installed in. Equipping does not heal wounds.</p>' : '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is destroyed.</p>') + '<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots \xB7 choose allowed parts</legend>' + [["any", "Any part"], ...parts, ...values.slots.filter((key) => key !== "any" && !parts.some(([k]) => k === key)).map((key) => [key, key])].map(([key, label]) => checkbox("equipmentSlot", label, values.slots.includes(key)).replace('name="equipmentSlot"', 'name="equipmentSlot" value="' + esc2(key) + '"')).join("") + "</fieldset>";
+      html += field("armor", "Armor", values.armor ?? 0, "number") + field("criticalMax", kind === "implant" ? "CD / body part CD bonus" : "CD", values.criticalMax ?? 1, "number") + (kind === "implant" ? "" : field("criticalDamage", "CD taken", values.criticalDamage ?? 0, "number")) + (kind === "implant" ? '<p class="cp-muted">With Armor 0 this is a permanent bonus to the critical durability (CD) of the body part it is installed in. With Armor above 0 the implant works like armor: its CD is shared with the body part, attacks damage it, and it stops working at 0. Equipping does not heal wounds.</p>' : '<p class="cp-muted">CD = critical durability: how many critical hits it can take before it is destroyed.</p>') + '<fieldset data-equipment-slots class="od-equipment-slots"><legend>Equipment slots \xB7 choose allowed parts</legend>' + [["any", "Any part"], ...parts, ...values.slots.filter((key) => key !== "any" && !parts.some(([k]) => k === key)).map((key) => [key, key])].map(([key, label]) => checkbox("equipmentSlot", label, values.slots.includes(key)).replace('name="equipmentSlot"', 'name="equipmentSlot" value="' + esc2(key) + '"')).join("") + "</fieldset>";
       html += thermalBox() + gasBox() + (kind === "implant" ? reliefBox() : "") + electronics(kind);
       if (kind === "implant") html += checkbox("playerRemovable", "Player may equip / remove this implant", values.playerRemovable) + bonusEditor(values.bonuses, true, false) + `<fieldset><legend>Granted abilities \xB7 available only while equipped</legend><div data-abilities>${(values.abilities || []).map(abilityRow).join("")}</div><button type="button" data-add-ability>+ Ability</button></fieldset>`;
     }
@@ -8520,7 +8523,7 @@ function installCharacterTools(host) {
       const targets = host.getTokens().filter((t) => getRole() === "GM" || t.visible !== false);
       const partsFor = (target2) => Object.entries(host.tracker(target2).body).filter(([, p]) => getRole() === "GM" || !p.hidden).map(([k, p]) => [k, p.label || k]);
       const fields = [{ name: "target", label: "Target", value: "", options: [["", "Self"], ...targets.filter((t) => t.id !== tokenId).map((t) => [t.id, t.name || t.id])] }];
-      const repairOptions = (target2) => host.tracker(target2).odyssey.inventory.items.filter((i) => ["armor", "shield"].includes(i.kind) && i.quantity > 0 && i.criticalDamage > 0 && (getRole() === "GM" || !i.equippedPart || !host.tracker(target2).body[i.equippedPart]?.hidden)).map((i) => [i.id, i.name + " \xB7 CD " + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + (i.equippedPart ? " \xB7 equipped" : " \xB7 inventory")]);
+      const repairOptions = (target2) => host.tracker(target2).odyssey.inventory.items.filter((i) => armorPooled(i) && i.quantity > 0 && i.criticalDamage > 0 && (getRole() === "GM" || !i.equippedPart || !host.tracker(target2).body[i.equippedPart]?.hidden)).map((i) => [i.id, i.name + " \xB7 CD " + (i.criticalMax - i.criticalDamage) + "/" + i.criticalMax + (i.equippedPart ? " \xB7 equipped" : " \xB7 inventory")]);
       if (item.subtype === "repairkit") fields.push({ name: "gear", label: "Armor in inventory", options: [["", "Choose damaged armor"], ...repairOptions(token)] });
       else if (item.subtype !== "stim") fields.push({ name: "part", label: "Body part", options: partsFor(token) });
       const value = await formDialog("Use " + item.name, fields, { submitLabel: "Use item", onChange: (form, event) => {

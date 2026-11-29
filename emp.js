@@ -1,3 +1,4 @@
+import {armorPooled} from './armorPool.js';
 // EMP (electromagnetic pulse). Pure rules: callers own persistence and the random source.
 // Every electronic module (worn armor/shield/implants and weapons) rolls its own check:
 //   protection side  d100 + the module's EMP protection + the character's EMP shielding
@@ -19,10 +20,10 @@ export function rollEmpCheck({protection = 0, shield = 0, strength = 0, factor =
 }
 
 // A module's critical durability: armor and shields use criticalMax/criticalDamage, everything else its own hp/hpDamage fields.
-export const moduleHp = ref => ['armor', 'shield'].includes(ref?.kind)
+export const moduleHp = ref => armorPooled(ref)
   ? {max: Number(ref.criticalMax) || 0, damage: Number(ref.criticalDamage) || 0}
   : {max: Number(ref?.hp) || 0, damage: Number(ref?.hpDamage) || 0};
-const setHpDamage = (ref, value) => { if (['armor', 'shield'].includes(ref.kind)) ref.criticalDamage = value; else ref.hpDamage = value; };
+const setHpDamage = (ref, value) => { if (armorPooled(ref)) ref.criticalDamage = value; else ref.hpDamage = value; };
 
 // Everything on a character that EMP can touch: worn electronic armor/shields/implants and electronic weapons.
 export function electronicModules(odyssey) {
